@@ -85,7 +85,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  saved: []
+  saved: [{ chunkId: number; textChanged: boolean }]
 }>()
 
 interface ChunkEditForm {
@@ -166,7 +166,8 @@ const handleSave = async () => {
     await chunkApi.update(props.chunk.id, payload)
     ElMessage.success('片段保存成功')
     visible.value = false
-    emit('saved')
+    // 仅文本变化才会触发后端自动重算向量，用于决定是否启动状态轮询
+    emit('saved', { chunkId: props.chunk.id, textChanged: payload.text !== undefined })
   } catch {
     // 错误提示已由请求拦截器统一处理
   } finally {

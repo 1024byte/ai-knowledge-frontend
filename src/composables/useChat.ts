@@ -1,6 +1,23 @@
 import { ref } from 'vue'
 import { chatApi } from '@/api/chat'
-import type { ChatMessage, SearchResult, SessionInfo } from '@/types/chat'
+import type { ChatMessage, SearchResult, SessionInfo, SourceSegment } from '@/types/chat'
+
+/** 旧接口只返回文件名，包装成片段结构，保证面板可复用 */
+const toSegments = (sources: string[] | undefined): SourceSegment[] =>
+  (sources ?? []).map((source, i) => ({
+    index: i + 1,
+    content: '',
+    source,
+    score: 0,
+    docId: null,
+    chunkIndex: null,
+    category: null,
+    previewUrl: null
+  }))
+
+/** 从片段列表提取文件名，供旧格式降级展示 */
+const toSources = (segments: SourceSegment[]): string[] =>
+  segments.map((s) => s.source).filter((s): s is string => !!s)
 
 const SESSION_STORAGE_KEY = 'knowledge_base_session_id'
 
@@ -32,7 +49,9 @@ export function useChat() {
         id: index + 1,
         role: msg.role,
         content: msg.content,
-        sources: msg.sources,
+        // 优先结构化引用；旧会话只有文件名时降级展示
+        sources: msg.sources ?? [],
+        sourceSegments: msg.sourceSegments ?? [],
         timestamp: new Date(msg.createTime)
       }))
     } catch (error) {
@@ -51,7 +70,9 @@ export function useChat() {
         id: index + 1,
         role: msg.role,
         content: msg.content,
-        sources: msg.sources,
+        // 优先结构化引用；旧会话只有文件名时降级展示
+        sources: msg.sources ?? [],
+        sourceSegments: msg.sourceSegments ?? [],
         timestamp: new Date(msg.createTime)
       }))
     } catch (error) {
@@ -60,17 +81,24 @@ export function useChat() {
     }
   }
 
-  const tryStreamAsk = (question: string, topK: number, minScore: number, assistantIndex: number): Promise<boolean> => {
+  const tryStreamAsk = (question: string, assistantIndex: number): Promise<boolean> => {
     return new Promise((resolve) => {
       let resolved = false
       let messageId: string | null = null
-      let sourcesFetched = false
+      let receivedSources = false
+
+      const applySources = (list: SourceSegment[]) => {
+        receivedSources = true
+        const msg = messages.value[assistantIndex]
+        // 整体替换，不追加：第二次推送的是精确过滤后的列表
+        msg.sourceSegments = list
+        msg.sources = toSources(list)
+        msg.sourcesPending = !!msg.streaming
+      }
 
       chatApi.askStream(
         question,
         sessionId.value,
-        topK,
-        minScore,
         {
           onStart: (msgId: string, _sessId: string) => {
             messageId = msgId
@@ -80,21 +108,24 @@ export function useChat() {
             if (token) {
               messages.value[assistantIndex].content += token
             }
-            if (!sourcesFetched && messageId) {
-              sourcesFetched = true
-              chatApi.getSources(messageId).then((data) => {
-                searchResults.value = data
-                console.log('[Chat] RAG 引用来源:', data.length, '条')
-              }).catch((err) => {
-                console.warn('[Chat] 获取引用来源失败:', err)
-              })
-            }
           },
+          onSources: applySources,
           onDone: (_sessionId: string) => {
             if (resolved) return
             resolved = true
             console.log('[Chat] 流式完成')
-            messages.value[assistantIndex].streaming = false
+            const msg = messages.value[assistantIndex]
+            msg.streaming = false
+            msg.sourcesPending = false
+            // 全程未收到 sources 事件（旧后端 / 事件丢失）时兜底补拉一次
+            if (!receivedSources && messageId) {
+              chatApi.getSources(messageId)
+                .then((data) => {
+                  msg.sourceSegments = data
+                  msg.sources = toSources(data)
+                })
+                .catch((err) => console.warn('[Chat] 兜底获取引用来源失败:', err))
+            }
             resolve(true)
           },
           onError: (error: string) => {
@@ -122,13 +153,14 @@ export function useChat() {
     })
   }
 
-  const fallbackAsk = async (question: string, topK: number, minScore: number, assistantIndex: number) => {
+  const fallbackAsk = async (question: string, assistantIndex: number) => {
     const msg = messages.value[assistantIndex]
     console.log('[Chat] 使用旧接口 /chat/ask')
     try {
-      const response = await chatApi.ask(question, sessionId.value, topK, minScore)
+      const response = await chatApi.ask(question, sessionId.value)
       msg.content = response.answer
-      msg.sources = response.sources
+      msg.sourceSegments = toSegments(response.sources)
+      msg.sources = response.sources ?? []
       msg.processingTimeMs = response.processingTimeMs
       msg.streaming = false
     } catch (error: any) {
@@ -140,7 +172,7 @@ export function useChat() {
     }
   }
 
-  const sendMessage = async (question: string, topK: number = 15, minScore: number = 0.6) => {
+  const sendMessage = async (question: string) => {
     ensureSessionId()
 
     console.log('[Chat] 发送问题:', question.substring(0, 50))
@@ -168,7 +200,7 @@ export function useChat() {
     isStreaming.value = true
     abortController = new AbortController()
 
-    const streamSuccess = await tryStreamAsk(question, topK, minScore, assistantIndex)
+    const streamSuccess = await tryStreamAsk(question, assistantIndex)
 
     if (!streamSuccess) {
       const wasAborted = abortController === null
@@ -180,7 +212,7 @@ export function useChat() {
       } else {
         messages.value[assistantIndex].content = ''
         messages.value[assistantIndex].streaming = true
-        await fallbackAsk(question, topK, minScore, assistantIndex)
+        await fallbackAsk(question, assistantIndex)
       }
     }
 

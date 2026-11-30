@@ -52,17 +52,19 @@
 
         <el-table-column prop="description" label="说明" min-width="260" show-overflow-tooltip />
 
-        <el-table-column prop="chunkLength" label="切片长度" width="110" align="center" />
+        <el-table-column label="切片长度" width="110" align="center">
+          <template #default="{ row }">{{ row.chunkLength ?? '全局默认' }}</template>
+        </el-table-column>
 
-        <el-table-column prop="overlapLength" label="重叠长度" width="110" align="center" />
+        <el-table-column label="重叠长度" width="110" align="center">
+          <template #default="{ row }">{{ row.overlapLength ?? '全局默认' }}</template>
+        </el-table-column>
 
         <el-table-column label="切片策略" width="130" align="center">
           <template #default="{ row }">
             {{ splitStrategyMap[row.splitStrategy] || row.splitStrategy }}
           </template>
         </el-table-column>
-
-        <el-table-column prop="embeddingModel" label="向量模型" min-width="180" show-overflow-tooltip />
 
         <el-table-column label="状态" width="90" align="center">
           <template #default="{ row }">
@@ -136,15 +138,23 @@
           />
         </el-form-item>
 
+        <el-form-item label="切片参数">
+          <el-checkbox v-model="formData.inheritChunking">
+            使用参数管理全局切片参数
+          </el-checkbox>
+          <span class="form-tip">勾选后，切片长度与重叠长度跟随参数管理中的 chunk.maxTokens / chunk.overlapTokens</span>
+        </el-form-item>
+
         <el-form-item label="切片长度" prop="chunkLength">
           <el-input-number
             v-model="formData.chunkLength"
             :min="100"
             :max="2000"
             :step="10"
-            placeholder="切片长度"
+            :disabled="formData.inheritChunking"
+            placeholder="继承全局"
           />
-          <span class="form-tip">Token，建议 300 ~ 800</span>
+          <span class="form-tip">Token，100 ~ 2000；勾选上方选项时跟随全局</span>
         </el-form-item>
 
         <el-form-item label="重叠长度" prop="overlapLength">
@@ -153,9 +163,10 @@
             :min="0"
             :max="500"
             :step="10"
-            placeholder="重叠长度"
+            :disabled="formData.inheritChunking"
+            placeholder="继承全局"
           />
-          <span class="form-tip">Token，建议为切片长度的 10%~20%</span>
+          <span class="form-tip">Token，必须小于切片长度；勾选上方选项时跟随全局</span>
         </el-form-item>
 
         <el-divider content-position="left">高级配置</el-divider>
@@ -168,33 +179,6 @@
             <el-option label="按段落分割" value="PARAGRAPH" />
             <el-option label="按行分割" value="LINE" />
           </el-select>
-        </el-form-item>
-
-        <el-form-item label="向量模型" prop="embeddingModel">
-          <el-input v-model="formData.embeddingModel" placeholder="请输入向量模型名称" />
-        </el-form-item>
-
-        <el-form-item label="检索返回数量" prop="retrievalTopK">
-          <el-input-number
-            v-model="formData.retrievalTopK"
-            :min="1"
-            :max="50"
-            :step="1"
-            placeholder="检索返回数量"
-          />
-          <span class="form-tip">RAG 检索时返回的最大片段数</span>
-        </el-form-item>
-
-        <el-form-item label="相似度阈值" prop="similarityThreshold">
-          <el-input-number
-            v-model="formData.similarityThreshold"
-            :min="0"
-            :max="1"
-            :step="0.01"
-            :precision="2"
-            placeholder="相似度阈值"
-          />
-          <span class="form-tip">取值范围 0.00 ~ 1.00，默认 0.70</span>
         </el-form-item>
       </el-form>
 
@@ -236,10 +220,8 @@ const formData = reactive({
   description: '',
   chunkLength: 500,
   overlapLength: 80,
-  splitStrategy: 'RECURSIVE',
-  embeddingModel: 'text-embedding-3-small',
-  retrievalTopK: 5,
-  similarityThreshold: 0.7
+  inheritChunking: true,
+  splitStrategy: 'RECURSIVE'
 })
 
 const splitStrategyMap: Record<string, string> = {
@@ -259,15 +241,29 @@ const formRules: FormRules = {
     { max: 200, message: '说明不超过 200 个字符', trigger: 'blur' }
   ],
   chunkLength: [
-    { required: true, message: '请输入切片长度', trigger: 'blur' },
-    { type: 'number', min: 100, max: 2000, message: '切片长度在 100 ~ 2000', trigger: 'blur' }
+    {
+      validator: (_rule: any, value: any, callback: any) => {
+        if (formData.inheritChunking) return callback()
+        if (value === null || value === undefined) return callback(new Error('请输入切片长度'))
+        if (value < 100 || value > 2000) return callback(new Error('切片长度在 100 ~ 2000'))
+        callback()
+      },
+      trigger: 'blur'
+    }
   ],
   overlapLength: [
-    { required: true, message: '请输入重叠长度', trigger: 'blur' },
-    { type: 'number', min: 0, max: 500, message: '重叠长度在 0 ~ 500', trigger: 'blur' }
-  ],
-  similarityThreshold: [
-    { type: 'number', min: 0, max: 1, message: '相似度阈值在 0.00 ~ 1.00', trigger: 'blur' }
+    {
+      validator: (_rule: any, value: any, callback: any) => {
+        if (formData.inheritChunking) return callback()
+        if (value === null || value === undefined) return callback(new Error('请输入重叠长度'))
+        if (value < 0 || value > 500) return callback(new Error('重叠长度在 0 ~ 500'))
+        if (formData.chunkLength !== null && value >= formData.chunkLength) {
+          return callback(new Error('重叠长度必须小于切片长度'))
+        }
+        callback()
+      },
+      trigger: 'blur'
+    }
   ]
 }
 
@@ -328,10 +324,8 @@ const resetForm = () => {
   formData.description = ''
   formData.chunkLength = 500
   formData.overlapLength = 80
+  formData.inheritChunking = true
   formData.splitStrategy = 'AUTO'
-  formData.embeddingModel = 'text-embedding-3-small'
-  formData.retrievalTopK = 5
-  formData.similarityThreshold = 0.7
   editId = null
   nextTick(() => {
     formRef.value?.clearValidate()
@@ -349,12 +343,10 @@ const handleEdit = (row: KnowledgeBaseItem) => {
   editId = row.id
   formData.name = row.name
   formData.description = row.description
-  formData.chunkLength = row.chunkLength
-  formData.overlapLength = row.overlapLength
+  formData.inheritChunking = row.chunkLength == null || row.overlapLength == null
+  formData.chunkLength = row.chunkLength ?? 500
+  formData.overlapLength = row.overlapLength ?? 80
   formData.splitStrategy = row.splitStrategy
-  formData.embeddingModel = row.embeddingModel
-  formData.retrievalTopK = row.retrievalTopK
-  formData.similarityThreshold = row.similarityThreshold
   dialogVisible.value = true
   nextTick(() => {
     formRef.value?.clearValidate()
@@ -371,12 +363,10 @@ const handleSubmit = async () => {
       const updateData: KnowledgeBaseUpdateRequest = {
         name: formData.name,
         description: formData.description,
-        chunkLength: formData.chunkLength,
-        overlapLength: formData.overlapLength,
-        splitStrategy: formData.splitStrategy,
-        embeddingModel: formData.embeddingModel,
-        retrievalTopK: formData.retrievalTopK,
-        similarityThreshold: formData.similarityThreshold
+        chunkLength: formData.inheritChunking ? null : formData.chunkLength,
+        overlapLength: formData.inheritChunking ? null : formData.overlapLength,
+        inheritChunking: formData.inheritChunking,
+        splitStrategy: formData.splitStrategy
       }
       await knowledgeBaseApi.update(editId, updateData)
       ElMessage.success('知识库修改成功')
@@ -384,12 +374,10 @@ const handleSubmit = async () => {
       const createData: KnowledgeBaseCreateRequest = {
         name: formData.name,
         description: formData.description,
-        chunkLength: formData.chunkLength,
-        overlapLength: formData.overlapLength,
-        splitStrategy: formData.splitStrategy,
-        embeddingModel: formData.embeddingModel,
-        retrievalTopK: formData.retrievalTopK,
-        similarityThreshold: formData.similarityThreshold
+        chunkLength: formData.inheritChunking ? null : formData.chunkLength,
+        overlapLength: formData.inheritChunking ? null : formData.overlapLength,
+        inheritChunking: formData.inheritChunking,
+        splitStrategy: formData.splitStrategy
       }
       await knowledgeBaseApi.create(createData)
       ElMessage.success('知识库新增成功')

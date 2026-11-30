@@ -2,37 +2,32 @@ export interface KnowledgeBaseItem {
   id: number
   name: string
   description: string
-  chunkLength: number
-  overlapLength: number
+  /** null 表示继承参数管理全局值 */
+  chunkLength: number | null
+  /** null 表示继承参数管理全局值 */
+  overlapLength: number | null
   status: number
   createdAt: string
   updatedAt: string
   splitStrategy: string
-  embeddingModel: string
-  retrievalTopK: number
-  similarityThreshold: number
 }
 
 export interface KnowledgeBaseCreateRequest {
   name: string
   description?: string
-  chunkLength: number
-  overlapLength: number
+  chunkLength?: number | null
+  overlapLength?: number | null
+  inheritChunking?: boolean
   splitStrategy?: string
-  embeddingModel?: string
-  retrievalTopK?: number
-  similarityThreshold?: number
 }
 
 export interface KnowledgeBaseUpdateRequest {
   name?: string
   description?: string
-  chunkLength?: number
-  overlapLength?: number
+  chunkLength?: number | null
+  overlapLength?: number | null
+  inheritChunking?: boolean
   splitStrategy?: string
-  embeddingModel?: string
-  retrievalTopK?: number
-  similarityThreshold?: number
 }
 
 export interface KnowledgeBaseListParams {

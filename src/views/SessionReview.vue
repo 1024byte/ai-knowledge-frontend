@@ -56,11 +56,48 @@
           <div v-if="!historyLoading && history.length === 0" class="messages-empty">
             该会话暂无消息
           </div>
-          <div v-for="(msg, idx) in history" :key="idx" :class="['message', msg.role]">
+          <div
+            v-for="(msg, idx) in history"
+            :key="`${selectedSessionId}-${idx}`"
+            :class="['message', msg.role]"
+          >
             <div class="message-role">
               {{ msg.role === 'user' ? '我' : 'AI 助手' }}
             </div>
-            <div class="message-content" v-html="renderMarkdown(msg.content)"></div>
+            <div
+              class="message-content"
+              v-html="renderMarkdown(msg.content)"
+              v-citation="{
+                indexes: (msg.sourceSegments ?? []).map((s) => s.index),
+                onCite: (nums: number[]) => openCitation(msg, idx, nums)
+              }"
+            ></div>
+
+            <div v-if="activeCitation && activeCitation.msgIdx === idx" class="citation-detail">
+              <div class="citation-detail-header">
+                <span class="citation-detail-title">引用片段</span>
+                <el-button text size="small" @click="activeCitation = null">关闭</el-button>
+              </div>
+              <div v-for="item in activeCitation.items" :key="item.index" class="citation-item">
+                <div class="citation-item-head">
+                  <span class="cite-no">[{{ item.index }}]</span>
+                  <span class="citation-item-source">{{ item.source || '未知来源' }}</span>
+                  <el-button
+                    v-if="item.previewUrl"
+                    text
+                    type="primary"
+                    size="small"
+                    @click="openOriginal(item)"
+                  >
+                    查看原文
+                  </el-button>
+                </div>
+                <div class="citation-item-content">
+                  {{ item.content || '该历史记录未保存片段内容' }}
+                </div>
+              </div>
+            </div>
+
             <div class="message-meta">
               <span>{{ formatTime(msg.createTime) }}</span>
               <template v-if="msg.role === 'assistant' && msg.sources && msg.sources.length">
@@ -80,9 +117,10 @@ import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete } from '@element-plus/icons-vue'
 import { chatApi } from '@/api/chat'
-import type { SessionInfo, HistoryMessage } from '@/types/chat'
+import type { SessionInfo, HistoryMessage, SourceSegment } from '@/types/chat'
 import { renderMarkdown } from '@/utils/markdown'
 import { formatTime } from '@/utils/format'
+import { vCitation } from '@/directives/citation'
 import dayjs from 'dayjs'
 
 const sessions = ref<SessionInfo[]>([])
@@ -93,6 +131,33 @@ const history = ref<HistoryMessage[]>([])
 const historyLoading = ref(false)
 
 const rating = ref(0)
+
+interface ActiveCitation {
+  msgIdx: number
+  items: SourceSegment[]
+}
+
+/** 当前展开的引用片段（挂在具体消息下方，避免多轮之间串位） */
+const activeCitation = ref<ActiveCitation | null>(null)
+
+const openCitation = (msg: HistoryMessage, msgIdx: number, nums: number[]) => {
+  const segments = msg.sourceSegments ?? []
+  const items = nums.map(
+    (n) => segments.find((s) => s.index === n) ?? ({ index: n, score: 0 } as SourceSegment)
+  )
+  activeCitation.value = { msgIdx, items }
+}
+
+const resolvePreviewUrl = (previewUrl: string) => {
+  // VITE_API_BASE_URL 形如 http://host/api，previewUrl 已含 /api 前缀，需去掉 base 末尾的 /api
+  const base = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/api\/?$/, '')
+  return `${base}${previewUrl}`
+}
+
+const openOriginal = (item: SourceSegment) => {
+  if (!item.previewUrl) return
+  window.open(resolvePreviewUrl(item.previewUrl), '_blank')
+}
 
 const ratingKey = (sessionId: string) => `session_rating_${sessionId}`
 
@@ -113,6 +178,7 @@ const fetchSessions = async () => {
 
 const selectSession = async (sessionId: string) => {
   selectedSessionId.value = sessionId
+  activeCitation.value = null
   rating.value = Number(localStorage.getItem(ratingKey(sessionId)) || 0)
 
   historyLoading.value = true
@@ -356,6 +422,56 @@ onMounted(() => {
   :deep(p:last-child) {
     margin-bottom: 0;
   }
+}
+
+.citation-detail {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.citation-detail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.citation-detail-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.citation-item {
+  margin-top: 8px;
+}
+
+.citation-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cite-no {
+  font-size: 12px;
+  font-weight: 600;
+  color: #2563eb;
+}
+
+.citation-item-source {
+  font-size: 12px;
+  color: #475569;
+}
+
+.citation-item-content {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #64748b;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .message-meta {

@@ -28,8 +28,8 @@
       <div v-if="message.sources && message.sources.length > 0" class="message-sources">
         <span class="sources-label">参考来源：</span>
         <el-tag
-          v-for="source in message.sources"
-          :key="source"
+          v-for="(source, i) in message.sources"
+          :key="`${source}-${i}`"
           size="small"
           type="info"
           class="source-tag"

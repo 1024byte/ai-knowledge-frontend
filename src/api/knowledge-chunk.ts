@@ -1,6 +1,7 @@
 import apiClient from './index'
 import type {
   ChunkListResponse,
+  ChunkVectorStatus,
   SavedChunkItem,
   EditChunkRequest,
   MergeChunksRequest,
@@ -35,7 +36,11 @@ export const chunkApi = {
     return apiClient.delete(`${BASE}/${chunkId}`)
   },
 
-  revectorize: (chunkId: number): Promise<void> => {
+  revectorize: (chunkId: number): Promise<ChunkVectorStatus> => {
     return apiClient.post(`${BASE}/${chunkId}/revectorize`)
+  },
+
+  getVectorStatus: (chunkId: number): Promise<ChunkVectorStatus> => {
+    return apiClient.get(`${BASE}/${chunkId}/status`)
   }
 }

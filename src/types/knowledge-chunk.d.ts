@@ -14,8 +14,18 @@ export interface SavedChunkItem {
   enabled: boolean
   vectorStatus: number
   vectorStatusText: string
+  vectorError?: string | null
   contextPrefix: string
   metadata: SavedChunkMetadata
+}
+
+export interface ChunkVectorStatus {
+  chunkId: number
+  vectorStatus: number
+  vectorStatusText: string
+  vectorError?: string | null
+  updatedAt?: string
+  updatedAt?: string
 }
 
 export interface ChunkListResponse {

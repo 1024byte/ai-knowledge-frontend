@@ -220,6 +220,9 @@
                     <template v-if="expandInfo(row)?.rerankApplied">（含精排）</template>
                   </span>
                 </div>
+                <div class="expand-hint">
+                  文档级命中：片段所属文档在评测标注集合内即视为相关，同一文档的多个切片会同时标记。
+                </div>
                 <div
                   v-for="(item, idx) in expandInfo(row)?.items"
                   :key="item.chunkId"
@@ -235,10 +238,24 @@
                         type="success"
                         class="hit-tag"
                       >
-                        命中标注
+                        标注文档
                       </el-tag>
                     </div>
-                    <div class="recall-content">{{ item.content }}</div>
+                    <div
+                      class="recall-content"
+                      :class="{ 'is-clamped': !isRecallExpanded(row, item) }"
+                      @click="toggleRecallExpand(row, item)"
+                    >
+                      {{ item.content }}
+                    </div>
+                    <button
+                      v-if="isLongRecallContent(item.content)"
+                      type="button"
+                      class="recall-toggle"
+                      @click.stop="toggleRecallExpand(row, item)"
+                    >
+                      {{ isRecallExpanded(row, item) ? '收起' : '展开全文' }}
+                    </button>
                   </div>
                   <div class="recall-score" :class="{ 'is-hit': row.relevantDocumentIds.includes(item.documentId) }">
                     {{ formatScore(item.score) }}
@@ -368,6 +385,21 @@ const showSnapshot = ref(false)
 const filterOnlyMissed = ref(false)
 const filterOnlyFailed = ref(false)
 
+/** 已展开全文的召回片段，key = runCaseId-chunkId */
+const expandedRecallKeys = ref<Set<string>>(new Set())
+
+const recallKey = (row: EvalRunCaseVO, item: { chunkId: number }) => `${row.id}-${item.chunkId}`
+const isRecallExpanded = (row: EvalRunCaseVO, item: { chunkId: number }) =>
+  expandedRecallKeys.value.has(recallKey(row, item))
+const isLongRecallContent = (text?: string) => (text?.length ?? 0) > 120
+const toggleRecallExpand = (row: EvalRunCaseVO, item: { chunkId: number }) => {
+  const key = recallKey(row, item)
+  const next = new Set(expandedRecallKeys.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expandedRecallKeys.value = next
+}
+
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
 async function fetchRun() {
@@ -382,11 +414,18 @@ async function fetchCases() {
   cases.value = res.list
 }
 
+/** 刷新 Case 列表并清空已展开的详情缓存，避免显示旧快照 */
+async function refreshCases() {
+  caseDetails.value = {}
+  caseLoadingIds.value = new Set()
+  await fetchCases()
+}
+
 async function fetchCaseDetail(row: EvalRunCaseVO) {
   if (row.id in caseDetails.value) return
   caseLoadingIds.value.add(row.id)
   try {
-    const detail = await evalApi.getRunCaseDetail(runId, row.id)
+    const detail = await evalApi.getRunCaseDetail(runId, row.caseId)
     caseDetails.value = { ...caseDetails.value, [row.id]: detail }
   } catch {
     caseDetails.value = { ...caseDetails.value, [row.id]: null }
@@ -419,6 +458,7 @@ async function cancelRun() {
   await evalApi.cancelRun(runId)
   ElMessage.success('已请求取消')
   await fetchRun()
+  await refreshCases()
 }
 
 async function handleExport(format: 'json' | 'csv') {
@@ -494,8 +534,19 @@ onMounted(async () => {
   await fetchRun()
   await fetchCases()
   if (run.value.state === 'RUNNING') {
+    let tick = 0
     pollTimer = setInterval(async () => {
+      const prevState = run.value.state
       await fetchRun()
+      tick++
+      // 运行中每 3 个周期同步一次 Case 进度
+      if (run.value.state === 'RUNNING' && tick % 3 === 0) {
+        await refreshCases()
+      }
+      // 运行结束（成功/失败/取消）时做一次最终刷新
+      if (prevState === 'RUNNING' && run.value.state !== 'RUNNING') {
+        await refreshCases()
+      }
     }, 2000)
   }
 })
@@ -697,6 +748,12 @@ onBeforeUnmount(() => {
   background: #f8fafc;
   border-radius: 6px;
 
+  .expand-hint {
+    margin-bottom: 8px;
+    font-size: 12px;
+    color: #64748b;
+  }
+
   .expand-loading {
     display: flex;
     align-items: center;
@@ -742,10 +799,23 @@ onBeforeUnmount(() => {
     font-size: 13px;
     color: #334155;
     line-height: 1.5;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    cursor: pointer;
+
+    &.is-clamped {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+  }
+  .recall-toggle {
+    margin-top: 2px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: #2563eb;
+    font-size: 12px;
+    cursor: pointer;
   }
   .recall-score {
     flex-shrink: 0;

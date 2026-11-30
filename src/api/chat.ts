@@ -1,23 +1,23 @@
 import apiClient from './index'
-import type { ChatRequest, ChatResponse, SearchResult, HistoryMessage, SessionInfo } from '@/types/chat'
+import type { ChatRequest, ChatResponse, SearchResult, HistoryMessage, SessionInfo, SourceSegment } from '@/types/chat'
 import { getToken } from '@/utils/auth'
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL || ''
 
 export const chatApi = {
-  ask: (question: string, sessionId: string, topK: number = 15, minScore: number = 0.6): Promise<ChatResponse> => {
-    const data: ChatRequest = { question, sessionId, topK, minScore }
+  ask: (question: string, sessionId: string): Promise<ChatResponse> => {
+    const data: ChatRequest = { question, sessionId }
     return apiClient.post('/chat/ask', data)
   },
 
   askStream: async (
     question: string,
     sessionId: string,
-    topK: number = 15,
-    minScore: number = 0.6,
     callbacks: {
       onStart?: (messageId: string, sessionId: string) => void
       onToken: (token: string) => void
+      /** sources 事件会推送两次：首次全量候选、结束前过滤后的精确列表；调用方需整体覆盖 */
+      onSources?: (list: SourceSegment[]) => void
       onDone: (sessionId: string) => void
       onError: (error: string) => void
     },
@@ -34,7 +34,7 @@ export const chatApi = {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${getToken()}`
         },
-        body: JSON.stringify({ question, sessionId, topK, minScore }),
+        body: JSON.stringify({ question, sessionId }),
         signal
       })
     } catch (err: any) {
@@ -101,6 +101,16 @@ export const chatApi = {
           break
         case 'token':
           callbacks.onToken(eventData)
+          break
+        case 'sources':
+          try {
+            const parsed = JSON.parse(eventData)
+            if (Array.isArray(parsed)) {
+              callbacks.onSources?.(parsed as SourceSegment[])
+            }
+          } catch {
+            // 引用列表解析失败不影响回答主流程
+          }
           break
         case 'done':
           console.log('[SSE] done:', eventData)
@@ -187,7 +197,7 @@ export const chatApi = {
     return apiClient.get('/chat/search', { params: { query, topK } })
   },
 
-  getSources: (messageId: string): Promise<SearchResult[]> => {
+  getSources: (messageId: string): Promise<SourceSegment[]> => {
     return apiClient.get(`/chat/sources/${messageId}`)
   },
 

@@ -1,53 +1,6 @@
 <template>
   <div class="chat-container">
     <div class="chat-topbar">
-      <div class="topbar-left">
-        <el-select
-          v-model="chatModel"
-          placeholder="DeepSeek 聊天模型"
-          size="default"
-          class="topbar-select"
-        >
-          <el-option label="DeepSeek-V3" value="deepseek-v3" />
-          <el-option label="DeepSeek-R1" value="deepseek-r1" />
-        </el-select>
-        <el-select
-          v-model="embeddingModel"
-          placeholder="百炼知识片段向量模型"
-          size="default"
-          class="topbar-select"
-        >
-          <el-option label="text-embedding-v3" value="text-embedding-v3" />
-          <el-option label="text-embedding-v4" value="text-embedding-v4" />
-        </el-select>
-      </div>
-
-      <div class="topbar-center">
-        <div class="param-item">
-          <label>召回数量</label>
-          <el-input-number
-            v-model="topK"
-            :min="1"
-            :max="20"
-            :step="1"
-            size="default"
-            class="param-number"
-          />
-        </div>
-        <div class="param-item param-slider">
-          <label>相似度</label>
-          <el-slider
-            v-model="similarity"
-            :min="0"
-            :max="1"
-            :step="0.01"
-            :format-tooltip="(val: number) => val.toFixed(2)"
-            class="param-slider-bar"
-          />
-          <span class="param-val">{{ similarity.toFixed(2) }}</span>
-        </div>
-      </div>
-
       <div class="topbar-right">
         <el-button text @click="handleNewSession">
           <el-icon :size="16"><Plus /></el-icon>
@@ -94,12 +47,36 @@
                 <span class="bubble-name">{{ msg.role === 'user' ? '我' : 'AI 助手' }}</span>
                 <span class="bubble-time">{{ formatTime(msg.timestamp) }}</span>
               </div>
-              <div class="bubble-text" v-html="renderMarkdown(msg.content)"></div>
+              <div
+                class="bubble-text"
+                v-html="renderMarkdown(msg.content)"
+                v-citation="{
+                  indexes: citeIndexesOf(msg),
+                  onCite: (nums: number[]) => emit('cite-click', { indexes: nums, sources: msg.sourceSegments ?? [] })
+                }"
+              ></div>
               <span v-if="msg.streaming && msg.content" class="typing-cursor">|</span>
               <div v-if="msg.streaming && !msg.content" class="typing-wait">
                 <div class="typing-dots">
                   <span></span><span></span><span></span>
                 </div>
+              </div>
+
+              <!-- 旧会话降级：只有文件名、没有结构化片段时不渲染角标，仅列文件名 -->
+              <div
+                v-if="msg.role === 'assistant' && (msg.sources?.length ?? 0) > 0 && (msg.sourceSegments?.length ?? 0) === 0"
+                class="degraded-sources"
+              >
+                <span class="degraded-label">参考来源</span>
+                <el-tag
+                  v-for="(name, i) in msg.sources"
+                  :key="`${name}-${i}`"
+                  size="small"
+                  type="info"
+                  effect="plain"
+                >
+                  {{ name }}
+                </el-tag>
               </div>
             </div>
             <div class="bubble-avatar" v-if="msg.role === 'user'">
@@ -200,19 +177,20 @@ import {
 } from '@element-plus/icons-vue'
 import { useChat } from '@/composables/useChat'
 import { renderMarkdown } from '@/utils/markdown'
+import { vCitation } from '@/directives/citation'
 import { formatTime } from '@/utils/format'
 import dayjs from 'dayjs'
-import type { SearchResult } from '@/types/chat'
+import type { ChatMessage, SourceSegment } from '@/types/chat'
 
 const emit = defineEmits<{
-  (e: 'search-results', results: SearchResult[]): void
+  (e: 'sources-change', payload: { sources: SourceSegment[]; streaming: boolean; uncited: boolean }): void
+  (e: 'cite-click', payload: { indexes: number[]; sources: SourceSegment[] }): void
 }>()
 
 const {
   messages,
   isLoading,
   isStreaming,
-  searchResults,
   sessionId,
   sessions,
   sendMessage,
@@ -230,11 +208,6 @@ const messagesRef = ref<HTMLElement>()
 const showSessionDialog = ref(false)
 const sessionLoading = ref(false)
 
-const chatModel = ref('deepseek-v3')
-const embeddingModel = ref('text-embedding-v3')
-const topK = ref(15)
-const similarity = ref(0.60)
-
 const sessionNo = computed(() => {
   return sessionId.value ? (sessionId.value.substring(0, 4)) : '--'
 })
@@ -243,9 +216,27 @@ const formatSessionTime = (time: string) => {
   return dayjs(time).format('YYYY-MM-DD HH:mm')
 }
 
-watch(searchResults, (val) => {
-  emit('search-results', val)
-}, { immediate: true })
+const citationRe = /\[\d+(?:\s*[,，]\s*\d+)*\]/
+
+/** 当前消息引用列表里存在的编号，供角标判断是否可点；为空时不渲染角标 */
+const citeIndexesOf = (msg: ChatMessage) =>
+  (msg.sourceSegments ?? []).map((s) => s.index)
+
+/** 右侧面板展示最近一条有结构化引用的回答 */
+watch(
+  () => messages.value,
+  (list) => {
+    const latest = [...list]
+      .reverse()
+      .find((m) => m.role === 'assistant' && (m.sourceSegments?.length ?? 0) > 0)
+    emit('sources-change', {
+      sources: latest?.sourceSegments ?? [],
+      streaming: !!latest?.streaming,
+      uncited: !!latest && !citationRe.test(latest.content)
+    })
+  },
+  { deep: true, immediate: true }
+)
 
 const handleSend = async () => {
   if (!inputText.value.trim()) return
@@ -253,7 +244,7 @@ const handleSend = async () => {
   const question = inputText.value
   inputText.value = ''
 
-  await sendMessage(question, topK.value, similarity.value)
+  await sendMessage(question)
 
   await nextTick()
   scrollToBottom()
@@ -347,6 +338,7 @@ onMounted(() => {
 .chat-topbar {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 16px;
   padding: 10px 20px;
   border-bottom: 1px solid #e2e8f0;
@@ -355,54 +347,23 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 
-.topbar-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.topbar-select {
-  width: 190px;
-}
-
-.topbar-center {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  flex: 1;
-}
-
-.param-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-
-  label {
-    font-size: 13px;
-    color: #475569;
-    white-space: nowrap;
-  }
-}
-
-.param-number {
-  width: 100px;
-}
-
-.param-slider-bar {
-  width: 140px;
-}
-
-.param-val {
-  font-size: 13px;
-  color: #64748b;
-  min-width: 36px;
-  text-align: right;
-}
-
 .topbar-right {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+.degraded-sources {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 16px 12px;
+}
+
+.degraded-label {
+  font-size: 12px;
+  color: #94a3b8;
 }
 
 .chat-main-area {
@@ -554,6 +515,30 @@ onMounted(() => {
   font-size: 14px;
   line-height: 1.7;
   word-wrap: break-word;
+
+  :deep(.cite-badge) {
+    display: inline-block;
+    margin: 0 1px;
+    padding: 0 4px;
+    font-size: 11px;
+    line-height: 16px;
+    color: #2563eb;
+    background: #dbeafe;
+    border-radius: 4px;
+    cursor: pointer;
+    vertical-align: super;
+    transition: background 0.15s;
+
+    &:hover {
+      background: #bfdbfe;
+    }
+
+    &.is-disabled {
+      color: #94a3b8;
+      background: #f1f5f9;
+      cursor: default;
+    }
+  }
 
   :deep(code) {
     font-family: 'Fira Code', monospace;

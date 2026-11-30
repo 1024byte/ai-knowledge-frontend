@@ -23,7 +23,7 @@ export interface ParamItemVO {
   minValue: string | null
   /** 最大值（数值型） */
   maxValue: string | null
-  /** 分类：检索 / 精排 / 降权 / 改写，前端按返回值动态分组 */
+  /** 分类：检索 / 精排 / 改写 / 切片，前端按返回值动态分组 */
   category: string
   /** 参数说明 */
   description: string

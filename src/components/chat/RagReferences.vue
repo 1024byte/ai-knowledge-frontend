@@ -2,95 +2,148 @@
   <div class="rag-references">
     <div class="rag-header">
       <div class="rag-title">
-        <h4>RAG 引用来源</h4>
-        <p>展示本轮回答命中的知识片段</p>
+        <h4>参考来源</h4>
+        <p>仅展示回答真正引用的知识片段</p>
       </div>
-      <span class="rag-count">{{ searchResults.length }} 条</span>
+      <span class="rag-count">{{ sources.length }} 条</span>
     </div>
 
-    <div class="rag-list">
-      <div v-if="searchResults.length === 0" class="rag-empty">
+    <div v-if="sources.length && streaming" class="rag-hint pending">
+      来源匹配中，回答结束后自动更新
+    </div>
+    <div v-else-if="sources.length && uncited" class="rag-hint">
+      回答未标注具体出处，以下为全部候选片段
+    </div>
+
+    <div ref="listRef" class="rag-list">
+      <div v-if="sources.length === 0" class="rag-empty">
         <el-icon :size="40"><DocumentCopy /></el-icon>
-        <p>暂无引用来源</p>
-        <span>提问后将在此处展示命中的知识片段</span>
+        <p>{{ streaming ? '正在匹配参考来源…' : '暂无引用来源' }}</p>
+        <span>{{ streaming ? '回答生成后会自动更新' : '提问后将在此处展示回答引用的知识片段' }}</span>
       </div>
 
       <div
-        v-for="(item, index) in searchResults"
-        :key="index"
-        class="rag-card"
+        v-for="item in sources"
+        :key="item.index"
+        :data-cite-index="item.index"
+        :class="['rag-card', { 'is-highlight': highlightedIndexes.has(item.index) }]"
       >
         <div class="rag-card-header">
-          <span class="rag-card-title">{{ item.source || '未知来源' }}</span>
-          <el-tag size="small" class="similarity-tag">
-            相似度 {{ formatSimilarity(item.score) }}
+          <span class="cite-no">[{{ item.index }}]</span>
+          <span class="rag-card-title" :title="item.source">{{ item.source || '未知来源' }}</span>
+          <el-tag v-if="item.category" size="small" type="info" effect="plain" class="category-tag">
+            {{ item.category }}
           </el-tag>
         </div>
-        <div class="rag-card-content">
-          {{ item.content }}
+
+        <div
+          v-if="item.content"
+          class="rag-card-content"
+          :class="{ 'is-expanded': expandedIndexes.has(item.index) }"
+        >
+          {{ displayContent(item) }}
         </div>
+
         <div class="rag-card-footer">
           <el-button
+            v-if="(item.content?.length ?? 0) > TRUNCATE_LEN"
             text
             size="small"
             type="primary"
-            class="view-full-btn"
-            @click="openDetail(item)"
+            class="footer-btn"
+            @click="toggleExpand(item.index)"
+          >
+            {{ expandedIndexes.has(item.index) ? '收起' : '展开全文' }}
+          </el-button>
+          <el-button
+            v-if="item.docId != null && item.previewUrl"
+            text
+            size="small"
+            type="primary"
+            class="footer-btn"
+            @click="openOriginal(item)"
           >
             <el-icon :size="14"><FullScreen /></el-icon>
-            <span>查看完整</span>
+            <span>查看原文</span>
           </el-button>
         </div>
       </div>
     </div>
-
-    <el-dialog
-      v-model="dialogVisible"
-      title="知识片段详情"
-      width="560px"
-      :close-on-click-modal="false"
-      destroy-on-close
-    >
-      <div v-if="selectedItem" class="detail-body">
-        <div class="detail-meta">
-          <div class="detail-meta-row">
-            <span class="detail-label">来源文档</span>
-            <span class="detail-value">{{ selectedItem.source || '未知来源' }}</span>
-          </div>
-          <div class="detail-meta-row">
-            <span class="detail-label">相似度</span>
-            <el-tag size="small" class="similarity-tag">
-              {{ formatSimilarity(selectedItem.score) }}
-            </el-tag>
-          </div>
-        </div>
-        <div class="detail-content">{{ selectedItem.content }}</div>
-      </div>
-    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { DocumentCopy, FullScreen } from '@element-plus/icons-vue'
-import type { SearchResult } from '@/types/chat'
+import type { SourceSegment } from '@/types/chat'
 
-defineProps<{
-  searchResults: SearchResult[]
+const TRUNCATE_LEN = 120
+
+const props = defineProps<{
+  sources: SourceSegment[]
+  /** 回答仍在生成中 */
+  streaming?: boolean
+  /** sources 非空但正文没有任何 [n] 标注 */
+  uncited?: boolean
 }>()
 
-const dialogVisible = ref(false)
-const selectedItem = ref<SearchResult | null>(null)
+const listRef = ref<HTMLElement>()
+const expandedIndexes = ref<Set<number>>(new Set())
+const highlightedIndexes = ref<Set<number>>(new Set())
+let highlightTimer: ReturnType<typeof setTimeout> | null = null
 
-const openDetail = (item: SearchResult) => {
-  selectedItem.value = item
-  dialogVisible.value = true
+watch(
+  () => props.sources,
+  () => {
+    expandedIndexes.value = new Set()
+  }
+)
+
+const displayContent = (item: SourceSegment) => {
+  const content = item.content ?? ''
+  if (expandedIndexes.value.has(item.index) || content.length <= TRUNCATE_LEN) {
+    return content
+  }
+  return `${content.slice(0, TRUNCATE_LEN)}…`
 }
 
-const formatSimilarity = (score?: number) => {
-  if (score === undefined || score === null) return '--'
-  return score.toFixed(2)
+const toggleExpand = (index: number) => {
+  const next = new Set(expandedIndexes.value)
+  if (next.has(index)) next.delete(index)
+  else next.add(index)
+  expandedIndexes.value = next
 }
+
+/** 供父组件调用：滚动到指定引用卡片并短暂高亮 */
+const focusCitation = (indexes: number[]) => {
+  if (!indexes.length) return
+  highlightedIndexes.value = new Set(indexes)
+
+  const first = listRef.value?.querySelector<HTMLElement>(`[data-cite-index="${indexes[0]}"]`)
+  first?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+
+  if (highlightTimer) clearTimeout(highlightTimer)
+  highlightTimer = setTimeout(() => {
+    highlightedIndexes.value = new Set()
+    highlightTimer = null
+  }, 1200)
+}
+
+/**
+ * previewUrl 形如 /api/documents/12/content，而 VITE_API_BASE_URL 形如 http://host/api，
+ * 直接拼接会变成 /api/api/...，必须去掉 base 末尾的 /api。
+ */
+const resolvePreviewUrl = (previewUrl: string) => {
+  const base = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/api\/?$/, '')
+  return `${base}${previewUrl}`
+}
+
+const openOriginal = (item: SourceSegment) => {
+  if (!item.previewUrl) return
+  window.open(resolvePreviewUrl(item.previewUrl), '_blank')
+}
+
+defineExpose({ focusCitation })
 </script>
 
 <style scoped lang="scss">
@@ -134,6 +187,21 @@ const formatSimilarity = (score?: number) => {
   white-space: nowrap;
 }
 
+.rag-hint {
+  margin: 10px 16px 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #b45309;
+  background: #fffbeb;
+
+  &.pending {
+    color: #2563eb;
+    background: #eff6ff;
+  }
+}
+
 .rag-list {
   flex: 1;
   overflow-y: auto;
@@ -165,17 +233,35 @@ const formatSimilarity = (score?: number) => {
   border-radius: 8px;
   padding: 12px 14px;
   margin-bottom: 10px;
+  transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
 
   &:last-child {
     margin-bottom: 0;
+  }
+
+  &.is-highlight {
+    background: #eff6ff;
+    border-color: #3b82f6;
+    box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.18);
   }
 }
 
 .rag-card-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 6px;
   margin-bottom: 8px;
+}
+
+.cite-no {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #2563eb;
+  background: #eff6ff;
+  border-radius: 4px;
+  padding: 0 6px;
+  line-height: 20px;
 }
 
 .rag-card-title {
@@ -186,14 +272,11 @@ const formatSimilarity = (score?: number) => {
   text-overflow: ellipsis;
   white-space: nowrap;
   flex: 1;
-  margin-right: 8px;
 }
 
-.similarity-tag {
-  background: #eff6ff;
-  color: #3b82f6;
-  border-color: #bfdbfe;
+.category-tag {
   flex-shrink: 0;
+  font-size: 11px;
 }
 
 .rag-card-content {
@@ -202,69 +285,30 @@ const formatSimilarity = (score?: number) => {
   line-height: 1.6;
   word-wrap: break-word;
   display: -webkit-box;
-  -webkit-line-clamp: 8;
+  -webkit-line-clamp: 5;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  white-space: pre-wrap;
+
+  &.is-expanded {
+    display: block;
+    -webkit-line-clamp: unset;
+    overflow: visible;
+  }
 }
 
 .rag-card-footer {
   display: flex;
   justify-content: flex-end;
+  gap: 4px;
   margin-top: 8px;
   padding-top: 6px;
   border-top: 1px solid #e2e8f0;
 }
 
-.view-full-btn {
+.footer-btn {
   font-size: 12px;
   padding: 2px 6px;
   color: #3b82f6;
-}
-
-.detail-body {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.detail-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
-  background: #f8fafc;
-  border-radius: 8px;
-}
-
-.detail-meta-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.detail-label {
-  font-size: 13px;
-  color: #94a3b8;
-  white-space: nowrap;
-}
-
-.detail-value {
-  font-size: 13px;
-  color: #334155;
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.detail-content {
-  font-size: 14px;
-  color: #334155;
-  line-height: 1.8;
-  word-wrap: break-word;
-  white-space: pre-wrap;
-  max-height: 400px;
-  overflow-y: auto;
-  padding: 4px 0;
 }
 </style>

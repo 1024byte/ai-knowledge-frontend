@@ -1,25 +1,48 @@
-﻿<template>
+<template>
   <div class="main-layout">
     <div class="main-panel">
-      <chat-container @search-results="handleSearchResults" />
+      <chat-container
+        @sources-change="handleSourcesChange"
+        @cite-click="handleCiteClick"
+      />
     </div>
 
     <div class="side-panel">
-      <rag-references :search-results="searchResults" />
+      <rag-references
+        ref="ragRef"
+        :sources="sources"
+        :streaming="sourcesStreaming"
+        :uncited="sourcesUncited"
+      />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, nextTick } from 'vue'
 import ChatContainer from '@/components/chat/ChatContainer.vue'
 import RagReferences from '@/components/chat/RagReferences.vue'
-import type { SearchResult } from '@/types/chat'
+import type { SourceSegment } from '@/types/chat'
 
-const searchResults = ref<SearchResult[]>([])
+const ragRef = ref<InstanceType<typeof RagReferences> | null>(null)
+const sources = ref<SourceSegment[]>([])
+const sourcesStreaming = ref(false)
+const sourcesUncited = ref(false)
 
-const handleSearchResults = (results: SearchResult[]) => {
-  searchResults.value = results
+const handleSourcesChange = (payload: {
+  sources: SourceSegment[]
+  streaming: boolean
+  uncited: boolean
+}) => {
+  sources.value = payload.sources
+  sourcesStreaming.value = payload.streaming
+  sourcesUncited.value = payload.uncited
+}
+
+const handleCiteClick = (payload: { indexes: number[]; sources: SourceSegment[] }) => {
+  // 点击哪条回答的角标，右侧面板就切换为那条回答的引用，避免多轮对话之间串位
+  sources.value = payload.sources ?? []
+  nextTick(() => ragRef.value?.focusCitation(payload.indexes))
 }
 </script>
 

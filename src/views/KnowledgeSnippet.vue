@@ -160,7 +160,16 @@
 
             <el-table-column label="向量化状态" width="90" align="center">
               <template #default="{ row }">
-                <el-tag :type="chunkVectorStatusTag(row)" size="small">
+                <el-tooltip
+                  v-if="row.vectorStatus === 3 && row.vectorError"
+                  :content="row.vectorError"
+                  placement="top"
+                >
+                  <el-tag :type="chunkVectorStatusTag(row)" size="small">
+                    {{ chunkVectorStatusText(row) }}
+                  </el-tag>
+                </el-tooltip>
+                <el-tag v-else :type="chunkVectorStatusTag(row)" size="small">
                   {{ chunkVectorStatusText(row) }}
                 </el-tag>
               </template>
@@ -182,7 +191,7 @@
                     :disabled="!canRevectorize(row)"
                     @click="handleRevectorize(row)"
                   >
-                    向量化
+                    {{ isRevectorizeStale(row) ? '重试' : '向量化' }}
                   </el-button>
                   <el-button link type="danger" size="small" :disabled="!canEdit" @click="handleDelete(row)">
                     删除
@@ -202,7 +211,7 @@
       </template>
     </section>
 
-    <ChunkEditDialog v-model="editVisible" :chunk="editingChunk" @saved="loadChunks" />
+    <ChunkEditDialog v-model="editVisible" :chunk="editingChunk" @saved="handleChunkSaved" />
     <ChunkSplitDialog
       v-model="splitVisible"
       :document-id="currentDocId"
@@ -213,7 +222,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search, WarningFilled } from '@element-plus/icons-vue'
@@ -223,7 +232,7 @@ import ChunkEditDialog from '@/components/chunk/ChunkEditDialog.vue'
 import ChunkSplitDialog from '@/components/chunk/ChunkSplitDialog.vue'
 import { useUserStore } from '@/stores/user'
 import type { KnowledgeDocument } from '@/types/knowledge-management'
-import type { ChunkListResponse, SavedChunkItem } from '@/types/knowledge-chunk'
+import type { ChunkListResponse, ChunkVectorStatus, SavedChunkItem } from '@/types/knowledge-chunk'
 
 const userStore = useUserStore()
 
@@ -415,6 +424,8 @@ const loadDocuments = async () => {
 
 const selectDocument = (doc: KnowledgeDocument) => {
   if (doc.id === currentDocId.value) return
+  // 切换文档后旧片段的轮询不再有意义，统一停止
+  stopAllRevectorizePolling()
   currentDocId.value = doc.id
   loadChunks()
 }
@@ -536,15 +547,141 @@ const openSplit = (row: SavedChunkItem) => {
   splitVisible.value = true
 }
 
+const POLL_INITIAL_DELAY = 600
+const POLL_INTERVAL = 1500
+const POLL_SLOW_INTERVAL = 3000
+const POLL_SLOW_AFTER = 15_000
+const POLL_TIMEOUT = 60_000
+const POLL_MAX_ERRORS = 3
+const REVECTORIZE_STALE_MS = 10 * 60 * 1000
+
+const revectorizeTimers = new Map<number, number>()
+
+const stopRevectorizePolling = (chunkId: number) => {
+  const timer = revectorizeTimers.get(chunkId)
+  if (timer) {
+    window.clearTimeout(timer)
+    revectorizeTimers.delete(chunkId)
+  }
+}
+
+const stopAllRevectorizePolling = () => {
+  revectorizeTimers.forEach((timer) => window.clearTimeout(timer))
+  revectorizeTimers.clear()
+}
+
+const applyChunkVectorStatus = (chunkId: number, status: ChunkVectorStatus) => {
+  const row = chunkList.chunks.find((c) => c.id === chunkId)
+  if (!row) return
+  row.vectorStatus = status.vectorStatus
+  row.vectorStatusText = status.vectorStatusText
+  row.vectorError = status.vectorError ?? null
+}
+
+const startRevectorizePolling = (chunkId: number) => {
+  stopRevectorizePolling(chunkId)
+  const startedAt = Date.now()
+  let consecutiveErrors = 0
+
+  const tick = async () => {
+    const elapsed = Date.now() - startedAt
+    try {
+      const status = await chunkApi.getVectorStatus(chunkId)
+      consecutiveErrors = 0
+      applyChunkVectorStatus(chunkId, status)
+
+      if (status.vectorStatus === 2) {
+        stopRevectorizePolling(chunkId)
+        ElMessage.success('片段向量化完成')
+        return
+      }
+      if (status.vectorStatus === 3) {
+        stopRevectorizePolling(chunkId)
+        ElMessage.error(status.vectorError || '片段向量化失败')
+        return
+      }
+    } catch {
+      consecutiveErrors += 1
+      if (consecutiveErrors >= POLL_MAX_ERRORS) {
+        stopRevectorizePolling(chunkId)
+        return
+      }
+    }
+
+    if (Date.now() - startedAt > POLL_TIMEOUT) {
+      stopRevectorizePolling(chunkId)
+      ElMessage.warning('向量化耗时较长，请稍后手动刷新')
+      return
+    }
+
+    const delay = elapsed > POLL_SLOW_AFTER ? POLL_SLOW_INTERVAL : POLL_INTERVAL
+    revectorizeTimers.set(chunkId, window.setTimeout(tick, delay))
+  }
+
+  revectorizeTimers.set(chunkId, window.setTimeout(tick, POLL_INITIAL_DELAY))
+}
+
+const isRevectorizeStale = (row: SavedChunkItem): boolean => {
+  // 仅「处理中」才存在超时重试语义，已完成/失败仍显示「向量化」
+  if (chunkVectorStatus(row) !== 'processing') return false
+  if (!row.updatedAt) return false
+  return Date.now() - new Date(row.updatedAt).getTime() > REVECTORIZE_STALE_MS
+}
+
 const canRevectorize = (row: SavedChunkItem): boolean => {
-  return canEdit.value && chunkVectorStatus(row) !== 'processing'
+  if (!canEdit.value) return false
+  return chunkVectorStatus(row) !== 'processing' || isRevectorizeStale(row)
+}
+
+const handleChunkSaved = async (payload: { chunkId: number; textChanged: boolean }) => {
+  await loadChunks()
+  if (!payload.textChanged) return
+  const row = chunkList.chunks.find((c) => c.id === payload.chunkId)
+  // 已完成的无需轮询，避免立刻弹出「向量化完成」提示
+  if (row && chunkVectorStatus(row) === 'completed') return
+  startRevectorizePolling(payload.chunkId)
+}
+
+const confirmRevectorize = async (message: string, title: string): Promise<boolean> => {
+  try {
+    await ElMessageBox.confirm(message, title, {
+      type: 'warning',
+      confirmButtonText: '继续向量化',
+      cancelButtonText: '取消'
+    })
+    return true
+  } catch {
+    return false
+  }
 }
 
 const handleRevectorize = async (row: SavedChunkItem) => {
+  const status = chunkVectorStatus(row)
+  if (status === 'completed') {
+    const ok = await confirmRevectorize(
+      '该片段已完成向量化，重新向量化会覆盖现有向量并重建检索索引，是否继续？',
+      '重新向量化确认'
+    )
+    if (!ok) return
+  } else if (status === 'failed') {
+    const ok = await confirmRevectorize(
+      '该片段上次向量化失败，是否重新尝试？',
+      '重试向量化确认'
+    )
+    if (!ok) return
+  } else if (status === 'processing') {
+    const ok = await confirmRevectorize(
+      '该片段仍处于处理中，且已超过预期耗时，确定重试向量化？',
+      '重试向量化确认'
+    )
+    if (!ok) return
+  }
+
   try {
-    await chunkApi.revectorize(row.id)
-    row.vectorStatusText = 'processing'
+    const vectorStatus = await chunkApi.revectorize(row.id)
+    applyChunkVectorStatus(row.id, vectorStatus)
     ElMessage.success('片段已提交重新向量化，后台处理中...')
+    startRevectorizePolling(row.id)
   } catch {
     // 错误提示已由请求拦截器统一处理
   }
@@ -576,6 +713,10 @@ const handleDelete = async (row: SavedChunkItem) => {
 
 onMounted(() => {
   loadDocuments()
+})
+
+onUnmounted(() => {
+  stopAllRevectorizePolling()
 })
 </script>
 
