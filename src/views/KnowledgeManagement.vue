@@ -66,7 +66,6 @@
 
     <div class="table-wrapper">
       <el-table
-        ref="tableRef"
         :data="tableData"
         style="width: 100%"
         @selection-change="handleSelectionChange"
@@ -361,7 +360,6 @@ import type { KnowledgeBaseItem } from '@/types/knowledge-base'
 const loading = ref(false)
 const submitting = ref(false)
 const batchChunking = ref(false)
-const tableRef = ref()
 const fileInputRef = ref<HTMLInputElement>()
 const uploadFormRef = ref<FormInstance>()
 const uploadDialogVisible = ref(false)

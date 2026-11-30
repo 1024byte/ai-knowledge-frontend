@@ -156,7 +156,7 @@ const handleSave = async () => {
     ElMessage.warning('没有检测到任何修改')
     return
   }
-  if (payload.text !== undefined && !payload.text.trim()) {
+  if (payload.text != null && !payload.text.trim()) {
     ElMessage.warning('片段文本不能为空')
     return
   }

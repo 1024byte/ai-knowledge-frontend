@@ -84,7 +84,7 @@ import { useRouter } from "vue-router"
 import { ElMessage, type FormInstance, type FormRules } from "element-plus"
 import { User, Lock } from "@element-plus/icons-vue"
 import { authApi } from "@/api/auth"
-import { setToken, setRefreshToken, setDeviceId, getDeviceId, clearAuth } from "@/utils/auth"
+import { setToken, setRefreshToken, setDeviceId, getDeviceId } from "@/utils/auth"
 import { useUserStore } from "@/stores/user"
 
 const router = useRouter()

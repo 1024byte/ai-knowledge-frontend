@@ -1,4 +1,4 @@
-﻿import axios, { AxiosInstance, AxiosResponse, InternalAxiosRequestConfig } from 'axios'
+﻿import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
 import type { ApiResult } from '@/types/api'
 import { getToken, getRefreshToken, setToken, setRefreshToken, clearAuth } from '@/utils/auth'
@@ -118,4 +118,17 @@ apiClient.interceptors.response.use(
   }
 )
 
-export default apiClient
+/**
+ * 响应拦截器已将 response.data 解包，调用方实际拿到的是负载本身。
+ * 将对外暴露的客户端收敛为返回 Promise<T> 的类型，避免调用方误按 AxiosResponse 取值。
+ */
+export interface TypedApiClient {
+  get<T = any>(url: string, config?: AxiosRequestConfig): Promise<T>
+  post<T = any>(url: string, data?: any, config?: AxiosRequestConfig): Promise<T>
+  put<T = any>(url: string, data?: any, config?: AxiosRequestConfig): Promise<T>
+  delete<T = any>(url: string, config?: AxiosRequestConfig): Promise<T>
+  patch<T = any>(url: string, data?: any, config?: AxiosRequestConfig): Promise<T>
+}
+
+const api = apiClient as unknown as TypedApiClient
+export default api

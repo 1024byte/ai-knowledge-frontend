@@ -1,7 +1,7 @@
-import { AxiosRequestConfig } from 'axios'
+import type { AxiosRequestConfig, AxiosProgressEvent } from 'axios'
 
 export interface AxiosProgressConfig extends AxiosRequestConfig {
-  onUploadProgress?: (progressEvent: ProgressEvent) => void
+  onUploadProgress?: (progressEvent: AxiosProgressEvent) => void
 }
 
 export interface ApiResult<T = any> {

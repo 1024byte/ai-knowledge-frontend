@@ -69,11 +69,11 @@ const fileList = ref<UploadFile[]>([])
 
 const { uploadFile, uploadProgress, isUploading } = useUpload()
 
-const handleFileChange = (file: UploadFile, files: UploadFile[]) => {
+const handleFileChange = (_file: UploadFile, files: UploadFile[]) => {
   fileList.value = files
 }
 
-const handleFileRemove = (file: UploadFile, files: UploadFile[]) => {
+const handleFileRemove = (_file: UploadFile, files: UploadFile[]) => {
   fileList.value = files
 }
 

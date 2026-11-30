@@ -16,7 +16,7 @@
     <div class="split-segments">
       <div class="split-segments-label">拆分后的片段（至少 2 段）</div>
 
-      <div v-for="(seg, i) in texts" :key="i" class="split-segment-item">
+      <div v-for="(_, i) in texts" :key="i" class="split-segment-item">
         <span class="split-segment-index">#{{ i + 1 }}</span>
         <el-input
           v-model="texts[i]"

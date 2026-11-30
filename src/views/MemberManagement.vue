@@ -70,7 +70,7 @@
         <el-table-column label="角色" width="140" align="center">
           <template #default="{ row }">
             <span :class="['role-tag', `role-${row.role.toLowerCase()}`]">
-              {{ roleMap[row.role] || row.role }}
+              {{ roleMap[row.role as MemberRole] || row.role }}
             </span>
           </template>
         </el-table-column>

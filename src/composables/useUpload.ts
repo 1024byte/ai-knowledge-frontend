@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import type { AxiosProgressEvent } from 'axios'
 import { documentApi } from '@/api/document'
 import type { UploadResponse } from '@/types/document'
 
@@ -46,7 +47,7 @@ export function useUpload() {
       }
 
       const response = await documentApi.upload(formData, {
-        onUploadProgress: (progressEvent: ProgressEvent) => {
+        onUploadProgress: (progressEvent: AxiosProgressEvent) => {
           if (progressEvent.total) {
             uploadProgress.value = Math.round(
               (progressEvent.loaded * 100) / progressEvent.total

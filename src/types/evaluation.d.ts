@@ -150,6 +150,7 @@ export interface EvalRunDetailVO {
   configSnapshot: EvalRunConfig
   paramSnapshot: Record<string, string>
   metricsSummary: EvalMetricsSummary | null
+  createdBy?: string | null
   startedAt: string | null
   finishedAt: string | null
   createdAt: string

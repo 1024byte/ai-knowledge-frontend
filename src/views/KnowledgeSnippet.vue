@@ -153,7 +153,7 @@
                 <el-switch
                   :model-value="row.enabled"
                   :disabled="!canEdit"
-                  @change="(val) => handleToggleEnabled(row, !!val)"
+                  @change="(val: boolean) => handleToggleEnabled(row, !!val)"
                 />
               </template>
             </el-table-column>

@@ -149,7 +149,7 @@ const router = createRouter({
   routes
 })
 
-router.beforeEach((to, from, next) => {
+router.beforeEach((to, _from, next) => {
   const title = to.meta.title as string
   document.title = title ? `${title} - RAG 知识库` : 'RAG 知识库'
 

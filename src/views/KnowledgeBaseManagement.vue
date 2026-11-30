@@ -39,7 +39,6 @@
 
     <div class="table-wrapper">
       <el-table
-        ref="tableRef"
         :data="tableData"
         v-loading="loading"
         style="width: 100%"
@@ -207,7 +206,6 @@ const router = useRouter()
 const searchName = ref('')
 const searchStatus = ref<number | ''>('')
 const selectedIds = ref<number[]>([])
-const tableRef = ref()
 const dialogVisible = ref(false)
 const isEdit = ref(false)
 const submitting = ref(false)

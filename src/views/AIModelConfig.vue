@@ -6,6 +6,43 @@
         <p class="page-subtitle">统一管理对话 / 查询改写 / 精排三类模型，保存后下一次请求即时生效</p>
       </div>
       <div class="header-right">
+        <el-dropdown trigger="click" @command="openFromTemplate">
+          <el-button>
+            <el-icon><MagicStick /></el-icon>
+            <span>从模板创建</span>
+            <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu class="template-dropdown">
+              <el-dropdown-item-group
+                v-for="group in TEMPLATE_GROUPS"
+                :key="group.bizType"
+                :label="group.label"
+              >
+                <el-dropdown-item
+                  v-for="tpl in group.templates"
+                  :key="tpl.key"
+                  :command="tpl"
+                >
+                  <div class="template-item">
+                    <div class="template-main">
+                      <span class="template-name">{{ tpl.label }}</span>
+                      <el-tag size="small" effect="light">{{ providerLabel(tpl.provider) }}</el-tag>
+                    </div>
+                    <div class="template-sub">{{ tpl.description }}</div>
+                    <div class="template-meta mono">
+                      <span>{{ tpl.modelName }}</span>
+                      <template v-if="tpl.apiKeyEnv">
+                        <span class="dot">·</span>
+                        <span class="template-env">{{ tpl.apiKeyEnv }}</span>
+                      </template>
+                    </div>
+                  </div>
+                </el-dropdown-item>
+              </el-dropdown-item-group>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <el-button :loading="reloading" @click="handleReload">
           <el-icon><RefreshRight /></el-icon>
           <span>重载快照</span>
@@ -169,7 +206,7 @@
       :close-on-click-modal="false"
       @closed="resetForm"
     >
-      <el-form :model="form" label-width="110px" class="config-form">
+      <el-form :model="form" label-width="132px" class="config-form">
         <div class="form-section-title">基本信息</div>
         <el-form-item label="业务类型" required>
           <el-select
@@ -207,20 +244,45 @@
           <el-input v-model="form.modelName" :placeholder="modelNamePlaceholder" />
         </el-form-item>
 
-        <div class="form-section-title">运行参数</div>
-        <el-form-item v-if="showSampling" label="temperature">
-          <el-input-number v-model="form.temperature" :min="0" :max="2" :step="0.1" :precision="2" />
-        </el-form-item>
-        <el-form-item v-if="showSampling" label="maxTokens">
-          <el-input-number v-model="form.maxTokens" :min="1" :max="200000" controls-position="right" />
-        </el-form-item>
-        <el-form-item label="超时(ms)">
-          <el-input-number v-model="form.timeoutMs" :min="1000" :max="600000" :step="1000" controls-position="right" />
-          <div v-if="isRerank" class="field-hint">精排建议 15000~30000，默认 15000。</div>
-        </el-form-item>
-        <el-form-item label="排序">
-          <el-input-number v-model="form.sortOrder" :min="0" :max="9999" controls-position="right" />
-        </el-form-item>
+        <template v-if="showSampling || showTimeout">
+          <div class="form-section-title">
+            <span>运行参数</span>
+            <el-button link type="primary" size="small" @click="applyTypeDefaults">恢复推荐值</el-button>
+          </div>
+          <el-form-item v-if="showSampling" label="回答风格">
+            <el-select :model-value="styleKey" class="full-width" @change="onStyleChange">
+              <el-option v-for="s in STYLE_OPTIONS" :key="s.value" :label="s.label" :value="s.value" />
+            </el-select>
+            <el-input-number
+              v-if="styleKey === 'custom'"
+              v-model="form.temperature"
+              class="style-custom"
+              :min="0"
+              :max="2"
+              :step="0.1"
+              :precision="2"
+            />
+            <div class="field-hint">{{ styleHint }}</div>
+          </el-form-item>
+          <el-collapse v-model="advancedOpen" class="advanced-collapse">
+            <el-collapse-item name="advanced">
+              <template #title>
+                <span class="advanced-title">高级参数</span>
+                <span class="advanced-summary">{{ advancedSummary }}</span>
+              </template>
+              <el-form-item v-if="showSampling" label="单次回答长度上限">
+                <el-input-number v-model="form.maxTokens" :min="1" :max="200000" controls-position="right" />
+                <div class="field-hint">
+                  一次回答最多生成的 token 数（约 1.5 个汉字/token），留空由模型服务商决定；与知识库上下文长度无关。
+                </div>
+              </el-form-item>
+              <el-form-item v-if="showTimeout" label="请求超时（毫秒）">
+                <el-input-number v-model="form.timeoutMs" :min="1000" :max="600000" :step="1000" controls-position="right" />
+                <div class="field-hint">{{ timeoutHint }}</div>
+              </el-form-item>
+            </el-collapse-item>
+          </el-collapse>
+        </template>
 
         <template v-if="showKey">
           <div class="form-section-title">API Key</div>
@@ -292,7 +354,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, RefreshRight } from '@element-plus/icons-vue'
+import { Plus, RefreshRight, MagicStick, ArrowDown } from '@element-plus/icons-vue'
 import { modelConfigApi } from '@/api/model-config'
 import type {
   ApiKeyMode,
@@ -325,6 +387,153 @@ const ALLOWED_PROVIDERS: Record<BizType, ModelProvider[]> = {
   // 容易让人误以为配了云端精排，因此不下放。
   RERANK: ['ONNX', 'DASHSCOPE', 'AUTO']
 }
+
+/** 按业务类型预置推荐运行参数：新增时自动填好，用户无需理解具体含义 */
+const TYPE_DEFAULTS: Record<BizType, { temperature: number; maxTokens: number | undefined; timeoutMs: number }> = {
+  CHAT: { temperature: 0.7, maxTokens: 2048, timeoutMs: 60000 },
+  REWRITE: { temperature: 0.1, maxTokens: 256, timeoutMs: 3000 },
+  RERANK: { temperature: 0.7, maxTokens: undefined, timeoutMs: 15000 }
+}
+
+/** 回答风格档位：把 temperature 数字包装成可理解的选项，自定义时才暴露原始值 */
+const STYLE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'strict', label: '严谨精准（0.1）' },
+  { value: 'balanced', label: '平衡（0.7，推荐）' },
+  { value: 'creative', label: '发散创意（1.0）' },
+  { value: 'custom', label: '自定义…' }
+]
+const STYLE_TEMPERATURE: Record<string, number> = { strict: 0.1, balanced: 0.7, creative: 1.0 }
+
+/**
+ * 常用模型模板：把"供应商 + 地址 + 模型名 + 推荐运行参数 + 建议 Key 环境变量"打包成一条预设，
+ * 让新增用户不用理解各参数含义就能跑出第一版可用配置。
+ * 模板只覆盖自己明确的值，未指定的字段继续沿用 TYPE_DEFAULTS。
+ */
+interface ModelTemplate {
+  key: string
+  label: string
+  description: string
+  bizType: BizType
+  provider: ModelProvider
+  baseUrl?: string
+  modelName: string
+  temperature?: number
+  maxTokens?: number
+  timeoutMs?: number
+  /** 建议的 API Key 环境变量名（仅参考，用户可在弹窗中修改） */
+  apiKeyEnv?: string
+}
+
+const TEMPLATE_GROUPS: Array<{ bizType: BizType; label: string; templates: ModelTemplate[] }> = [
+  {
+    bizType: 'CHAT',
+    label: '对话',
+    templates: [
+      {
+        key: 'chat-deepseek-v4-flash',
+        label: 'DeepSeek V4 Flash',
+        description: '性价比高、速度快的通用对话模型',
+        bizType: 'CHAT',
+        provider: 'OPENAI_COMPAT',
+        baseUrl: 'https://api.deepseek.com',
+        modelName: 'deepseek-v4-flash',
+        temperature: 0.7,
+        maxTokens: 4096,
+        timeoutMs: 60000,
+        apiKeyEnv: 'DEEPSEEK_API_KEY'
+      },
+      {
+        key: 'chat-qwen-plus',
+        label: '通义千问 Qwen Plus',
+        description: '阿里云 DashScope 兼容模式',
+        bizType: 'CHAT',
+        provider: 'OPENAI_COMPAT',
+        baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        modelName: 'qwen-plus',
+        temperature: 0.7,
+        maxTokens: 2048,
+        timeoutMs: 60000,
+        apiKeyEnv: 'DASHSCOPE_API_KEY'
+      },
+      {
+        key: 'chat-ollama-qwen25-7b',
+        label: '本地 Ollama Qwen2.5-7B',
+        description: '私有化部署、无需联网，需先在 Ollama 中 pull 模型',
+        bizType: 'CHAT',
+        provider: 'OLLAMA',
+        modelName: 'qwen2.5:7b',
+        temperature: 0.7,
+        maxTokens: 2048,
+        timeoutMs: 120000
+      }
+    ]
+  },
+  {
+    bizType: 'REWRITE',
+    label: '查询改写',
+    templates: [
+      {
+        key: 'rewrite-ollama-qwen25-3b',
+        label: '本地 Ollama Qwen2.5-3B',
+        description: '改写只需小模型，速度快且免费',
+        bizType: 'REWRITE',
+        provider: 'OLLAMA',
+        modelName: 'qwen2.5:3b',
+        temperature: 0.1,
+        maxTokens: 256,
+        timeoutMs: 3000
+      },
+      {
+        key: 'rewrite-deepseek',
+        label: 'DeepSeek V4 Flash（改写）',
+        description: '需要云端高精度改写时使用，改写任务建议温度 0.1',
+        bizType: 'REWRITE',
+        provider: 'OPENAI_COMPAT',
+        baseUrl: 'https://api.deepseek.com',
+        modelName: 'deepseek-v4-flash',
+        temperature: 0.1,
+        maxTokens: 256,
+        timeoutMs: 3000,
+        apiKeyEnv: 'DEEPSEEK_API_KEY'
+      }
+    ]
+  },
+  {
+    bizType: 'RERANK',
+    label: '精排',
+    templates: [
+      {
+        key: 'rerank-onnx-bge-v2-m3',
+        label: '本地 ONNX BGE-Reranker-v2-m3',
+        description: '进程内运行，无需联网与 Key，首次精排时会加载模型',
+        bizType: 'RERANK',
+        provider: 'ONNX',
+        modelName: 'bge-reranker-v2-m3',
+        timeoutMs: 15000
+      },
+      {
+        key: 'rerank-dashscope-qwen37',
+        label: 'DashScope qwen3.7-text-rerank',
+        description: '阿里云云端精排，精度高但需要 API Key',
+        bizType: 'RERANK',
+        provider: 'DASHSCOPE',
+        modelName: 'qwen3.7-text-rerank',
+        timeoutMs: 15000,
+        apiKeyEnv: 'DASHSCOPE_API_KEY'
+      },
+      {
+        key: 'rerank-auto',
+        label: 'AUTO 自动（云端优先）',
+        description: '云端 DashScope 优先，失败静默回退本地 ONNX',
+        bizType: 'RERANK',
+        provider: 'AUTO',
+        modelName: 'gte-rerank-v2',
+        timeoutMs: 15000,
+        apiKeyEnv: 'DASHSCOPE_API_KEY'
+      }
+    ]
+  }
+]
 
 // ---------- 列表 ----------
 const loading = ref(false)
@@ -389,6 +598,8 @@ const dialogVisible = ref(false)
 const submitting = ref(false)
 const editingId = ref<number | null>(null)
 const editingConfig = ref<ModelConfigVO | null>(null)
+/** 高级参数默认折叠，仅展开时才需要用户关注具体数值 */
+const advancedOpen = ref<string[]>([])
 
 const form = reactive({
   bizType: 'CHAT' as BizType,
@@ -419,6 +630,63 @@ const showKey = computed(() =>
 )
 const showSampling = computed(() => !isRerank.value) // temperature / maxTokens
 // extraJson 当前版本后端不读取，所有类型一律隐藏
+/** 本地 ONNX 精排的超时由参数 rerank.timeoutMs 控制，模型配置里的超时不生效，故不展示 */
+const showTimeout = computed(() => !(isRerank.value && form.provider === 'ONNX'))
+const timeoutHint = computed(() => {
+  if (isRerank.value) return '精排建议 15000~30000，默认 15000。'
+  if (form.bizType === 'REWRITE') {
+    return '改写另有整体超时（参数 queryRewrite.llmTimeoutMs，默认 3000ms），两者以先到者为准。'
+  }
+  return '超过该时间未收到响应即判定失败；云端建议 60000，本地模型建议 120000。'
+})
+
+const applyTypeDefaults = () => {
+  const defaults = TYPE_DEFAULTS[form.bizType]
+  form.temperature = defaults.temperature
+  form.maxTokens = defaults.maxTokens
+  form.timeoutMs = defaults.timeoutMs
+  syncStyleFromTemperature()
+}
+
+/** 风格档位：把 temperature 数字包装成可理解的选项，只有「自定义」时才暴露原始值 */
+const styleKey = ref<string>('balanced')
+
+/** 打开表单或恢复推荐值时，按当前 temperature 反查档位 */
+const syncStyleFromTemperature = () => {
+  const temperature = form.temperature
+  if (temperature == null) {
+    styleKey.value = 'custom'
+    return
+  }
+  const hit = Object.entries(STYLE_TEMPERATURE).find(([, value]) => Math.abs(value - temperature) < 1e-6)
+  styleKey.value = hit ? hit[0] : 'custom'
+}
+
+const onStyleChange = (value: string) => {
+  styleKey.value = value
+  if (value === 'custom') {
+    if (form.temperature == null) form.temperature = 0.7
+    return
+  }
+  form.temperature = STYLE_TEMPERATURE[value]
+}
+
+const styleHint = computed(() => {
+  switch (styleKey.value) {
+    case 'strict': return '输出最稳定、可复现，适合查询改写与事实型问答。'
+    case 'balanced': return '兼顾稳定性与表达自然度，知识库问答的推荐档位。'
+    case 'creative': return '表达更发散，可能引入原文之外的表述，不建议用于事实型问答。'
+    default: return '自定义 0～2：越小越严谨，越大越发散。'
+  }
+})
+
+/** 折叠状态下的参数摘要，避免用户必须展开才能确认当前值 */
+const advancedSummary = computed(() => {
+  const parts: string[] = []
+  if (showSampling.value) parts.push(`长度上限：${form.maxTokens ?? '不限制'}`)
+  if (showTimeout.value) parts.push(`超时：${form.timeoutMs ?? 60000}ms`)
+  return parts.join(' · ')
+})
 
 const baseUrlRequired = computed(() => form.provider === 'OPENAI_COMPAT' || form.provider === 'DASHSCOPE')
 const modelNameRequired = computed(() => form.provider !== 'AUTO')
@@ -459,7 +727,7 @@ watch(
       form.provider = ALLOWED_PROVIDERS[form.bizType][0]
     }
     if (editingId.value == null) {
-      form.timeoutMs = form.bizType === 'RERANK' ? 15000 : 60000
+      applyTypeDefaults()
     }
     syncKeyMode()
   }
@@ -499,9 +767,8 @@ const resetForm = () => {
   form.provider = ALLOWED_PROVIDERS[activeTab.value][0]
   form.baseUrl = ''
   form.modelName = ''
-  form.temperature = 0.7
-  form.maxTokens = undefined
-  form.timeoutMs = activeTab.value === 'RERANK' ? 15000 : 60000
+  applyTypeDefaults()
+  advancedOpen.value = []
   form.sortOrder = 0
   form.keyMode = showKey.value && keyRequired.value ? 'ref' : 'none'
   form.apiKeyRef = ''
@@ -512,6 +779,47 @@ const resetForm = () => {
 const openCreate = () => {
   resetForm()
   dialogVisible.value = true
+}
+
+/** 套用模板：覆盖 resetForm 之后的特定字段，让未显式指定的字段继续沿用 TYPE_DEFAULTS */
+const applyTemplate = (tpl: ModelTemplate) => {
+  suppressKeySync = true
+  form.bizType = tpl.bizType
+  form.name = tpl.label
+  form.provider = tpl.provider
+  form.baseUrl = tpl.baseUrl ?? ''
+  form.modelName = tpl.modelName
+  if (tpl.temperature != null) form.temperature = tpl.temperature
+  if (tpl.maxTokens != null) form.maxTokens = tpl.maxTokens
+  if (tpl.timeoutMs != null) form.timeoutMs = tpl.timeoutMs
+  if (tpl.apiKeyEnv) {
+    form.keyMode = 'ref'
+    form.apiKeyRef = tpl.apiKeyEnv
+    form.apiKey = ''
+  }
+  syncStyleFromTemperature()
+  // 折叠高级参数：模板已填好推荐值，用户一般不用展开
+  advancedOpen.value = []
+  suppressKeySync = false
+  // 若模板是本地 provider（无需 Key），显式清空 Key 区
+  if (!showKey.value) {
+    form.keyMode = 'none'
+    form.apiKeyRef = ''
+  }
+}
+
+const openFromTemplate = (tpl: ModelTemplate) => {
+  resetForm()
+  // resetForm 之后再套模板，保证 provider/bizType/watchers 先跑完，模板值后覆盖
+  applyTemplate(tpl)
+  // 切到对应 tab，列表上下文对齐
+  activeTab.value = tpl.bizType
+  dialogVisible.value = true
+  ElMessage({
+    message: `已套用「${tpl.label}」模板，请核对 API Key 后保存`,
+    type: 'info',
+    duration: 2500
+  })
 }
 
 const openEdit = (row: ModelConfigVO) => {
@@ -528,6 +836,7 @@ const openEdit = (row: ModelConfigVO) => {
   form.maxTokens = row.maxTokens ?? undefined
   form.timeoutMs = row.timeoutMs ?? undefined
   form.sortOrder = row.sortOrder
+  syncStyleFromTemperature()
 
   if (row.apiKeyMode === 'ENV') {
     // 变量名不是密钥，后端允许安全回填
@@ -836,12 +1145,43 @@ onMounted(loadList)
 }
 
 .form-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   font-size: 13px;
   font-weight: 600;
   color: #334155;
   margin: 8px 0 12px;
   padding-left: 8px;
   border-left: 3px solid #6366f1;
+}
+
+.style-custom {
+  margin-top: 8px;
+}
+
+.advanced-collapse {
+  border: none;
+  margin-bottom: 8px;
+
+  :deep(.el-collapse-item__header) {
+    gap: 10px;
+    padding-left: 8px;
+    border-left: 3px solid #cbd5e1;
+    border-bottom: none;
+    font-size: 13px;
+    font-weight: 600;
+    color: #334155;
+  }
+  :deep(.el-collapse-item__wrap) { border-bottom: none; }
+  :deep(.el-collapse-item__content) { padding: 12px 0 0; }
+
+  .advanced-title { flex: none; }
+  .advanced-summary {
+    font-size: 12px;
+    font-weight: 400;
+    color: #94a3b8;
+  }
 }
 
 .full-width { width: 100%; }
@@ -862,6 +1202,50 @@ onMounted(loadList)
 .current-key {
   font-size: 13px;
   color: #475569;
+}
+
+/* ---------- 从模板创建 下拉 ---------- */
+:deep(.template-dropdown) {
+  padding: 4px 0;
+  min-width: 320px;
+
+  .el-dropdown-menu__item-group-label {
+    font-weight: 600;
+    font-size: 12px;
+    color: #94a3b8;
+    letter-spacing: 0.03em;
+    padding: 8px 16px 4px;
+  }
+}
+
+.template-item {
+  padding: 4px 8px;
+  line-height: 1.5;
+
+  .template-main {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 2px;
+  }
+  .template-name {
+    font-weight: 600;
+    color: #1e293b;
+    font-size: 13px;
+  }
+  .template-sub {
+    font-size: 12px;
+    color: #64748b;
+    margin-bottom: 2px;
+  }
+  .template-meta {
+    font-size: 11px;
+    color: #94a3b8;
+  }
+  .template-env {
+    color: #6366f1;
+  }
+  .dot { margin: 0 4px; color: #cbd5e1; }
 }
 
 .test-result {

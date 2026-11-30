@@ -15,6 +15,7 @@ export interface SavedChunkItem {
   vectorStatus: number
   vectorStatusText: string
   vectorError?: string | null
+  updatedAt?: string
   contextPrefix: string
   metadata: SavedChunkMetadata
 }
