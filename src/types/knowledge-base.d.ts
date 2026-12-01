@@ -37,6 +37,12 @@ export interface KnowledgeBaseListParams {
   status?: number
 }
 
+/** 问答范围选择项：仅当前用户可见且已启用的知识库 */
+export interface KnowledgeBaseOption {
+  id: number
+  name: string
+}
+
 /** 切片预览请求 */
 export interface ChunkPreviewRequest {
   text: string

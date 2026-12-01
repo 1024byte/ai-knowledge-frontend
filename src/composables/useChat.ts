@@ -1,6 +1,8 @@
 import { ref } from 'vue'
 import { chatApi } from '@/api/chat'
+import { knowledgeBaseApi } from '@/api/knowledgeBase'
 import type { ChatMessage, SearchResult, SessionInfo, SourceSegment } from '@/types/chat'
+import type { KnowledgeBaseOption } from '@/types/knowledge-base'
 
 /** 旧接口只返回文件名，包装成片段结构，保证面板可复用 */
 const toSegments = (sources: string[] | undefined): SourceSegment[] =>
@@ -20,6 +22,15 @@ const toSources = (segments: SourceSegment[]): string[] =>
   segments.map((s) => s.source).filter((s): s is string => !!s)
 
 const SESSION_STORAGE_KEY = 'knowledge_base_session_id'
+const SCOPE_STORAGE_KEY = 'chat_scope_kb_id'
+
+/** 读取持久化的问答范围；null 表示全部可见知识库 */
+const readScopeKbId = (): number | null => {
+  const raw = localStorage.getItem(SCOPE_STORAGE_KEY)
+  if (!raw) return null
+  const num = Number(raw)
+  return Number.isFinite(num) && num > 0 ? num : null
+}
 
 export function useChat() {
   const messages = ref<ChatMessage[]>([])
@@ -28,6 +39,9 @@ export function useChat() {
   const searchResults = ref<SearchResult[]>([])
   const sessionId = ref('')
   const sessions = ref<SessionInfo[]>([])
+  /** 当前问答范围：null = 全部可见知识库 */
+  const scopeKbId = ref<number | null>(readScopeKbId())
+  const kbOptions = ref<KnowledgeBaseOption[]>([])
 
   let abortController: AbortController | null = null
 
@@ -75,13 +89,46 @@ export function useChat() {
         sourceSegments: msg.sourceSegments ?? [],
         timestamp: new Date(msg.createTime)
       }))
+      // 恢复该会话最近一次使用的问答范围（会话列表已带 kbId）
+      if (sessions.value.length > 0) {
+        const target = sessions.value.find((s) => s.sessionId === targetSessionId)
+        const targetKbId = target?.kbId ?? null
+        // 所选知识库已不可见时回退为全部，避免下拉出现无匹配项
+        const selectable = targetKbId == null
+          || kbOptions.value.length === 0
+          || kbOptions.value.some((k) => k.id === targetKbId)
+        setScopeKbId(selectable ? targetKbId : null)
+      }
     } catch (error) {
       console.error('[Chat] 切换会话失败:', error)
       messages.value = []
     }
   }
 
-  const tryStreamAsk = (question: string, assistantIndex: number): Promise<boolean> => {
+  /** 切换问答范围；null 表示全部可见知识库 */
+  const setScopeKbId = (kbId: number | null) => {
+    scopeKbId.value = kbId
+    if (kbId == null) {
+      localStorage.removeItem(SCOPE_STORAGE_KEY)
+    } else {
+      localStorage.setItem(SCOPE_STORAGE_KEY, String(kbId))
+    }
+  }
+
+  /** 加载可选知识库；已选范围若不再可选（删除/停用/权限回收）则回退为全部 */
+  const loadKbOptions = async () => {
+    try {
+      kbOptions.value = await knowledgeBaseApi.getSelectable()
+      if (scopeKbId.value != null && !kbOptions.value.some((k) => k.id === scopeKbId.value)) {
+        setScopeKbId(null)
+      }
+    } catch (error) {
+      console.error('[Chat] 加载知识库范围失败:', error)
+      kbOptions.value = []
+    }
+  }
+
+  const tryStreamAsk = (question: string, assistantIndex: number, kbId: number | null): Promise<boolean> => {
     return new Promise((resolve) => {
       let resolved = false
       let messageId: string | null = null
@@ -99,6 +146,7 @@ export function useChat() {
       chatApi.askStream(
         question,
         sessionId.value,
+        kbId,
         {
           onStart: (msgId: string, _sessId: string) => {
             messageId = msgId
@@ -153,11 +201,11 @@ export function useChat() {
     })
   }
 
-  const fallbackAsk = async (question: string, assistantIndex: number) => {
+  const fallbackAsk = async (question: string, assistantIndex: number, kbId: number | null) => {
     const msg = messages.value[assistantIndex]
     console.log('[Chat] 使用旧接口 /chat/ask')
     try {
-      const response = await chatApi.ask(question, sessionId.value)
+      const response = await chatApi.ask(question, sessionId.value, kbId)
       msg.content = response.answer
       // 优先使用旧接口返回的结构化引用片段（含正文快照与预览链接）；
       // 仅在后端未返回该字段时，降级为仅文件名的包装结构
@@ -180,7 +228,10 @@ export function useChat() {
   const sendMessage = async (question: string) => {
     ensureSessionId()
 
-    console.log('[Chat] 发送问题:', question.substring(0, 50))
+    // 本轮问答使用的范围：仅在发送时读取，切换范围只影响后续提问
+    const kbId = scopeKbId.value
+
+    console.log('[Chat] 发送问题:', question.substring(0, 50), '范围:', kbId ?? '全部知识库')
 
     messages.value.push({
       id: Date.now(),
@@ -205,7 +256,7 @@ export function useChat() {
     isStreaming.value = true
     abortController = new AbortController()
 
-    const streamSuccess = await tryStreamAsk(question, assistantIndex)
+    const streamSuccess = await tryStreamAsk(question, assistantIndex, kbId)
 
     if (!streamSuccess) {
       const wasAborted = abortController === null
@@ -217,7 +268,7 @@ export function useChat() {
       } else {
         messages.value[assistantIndex].content = ''
         messages.value[assistantIndex].streaming = true
-        await fallbackAsk(question, assistantIndex)
+        await fallbackAsk(question, assistantIndex, kbId)
       }
     }
 
@@ -296,11 +347,15 @@ export function useChat() {
     searchResults,
     sessionId,
     sessions,
+    scopeKbId,
+    kbOptions,
     sendMessage,
     stopStreaming,
     searchDocuments,
     restoreSession,
     switchSession,
+    setScopeKbId,
+    loadKbOptions,
     fetchSessions,
     deleteSession,
     deleteAllSessions,

@@ -4,6 +4,7 @@ import type {
   KnowledgeBaseCreateRequest,
   KnowledgeBaseUpdateRequest,
   KnowledgeBaseListParams,
+  KnowledgeBaseOption,
   ChunkPreviewRequest,
   ChunkPreviewResult
 } from '@/types/knowledge-base'
@@ -13,6 +14,11 @@ const BASE = '/knowledge-bases'
 export const knowledgeBaseApi = {
   getList: (params?: KnowledgeBaseListParams) => {
     return apiClient.get<KnowledgeBaseItem[]>(BASE, { params })
+  },
+
+  /** 问答范围下拉：仅当前用户可见且已启用的知识库 */
+  getSelectable: () => {
+    return apiClient.get<KnowledgeBaseOption[]>(`${BASE}/visible`)
   },
 
   getDetail: (id: number) => {

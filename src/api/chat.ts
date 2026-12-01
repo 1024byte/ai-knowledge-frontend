@@ -5,14 +5,15 @@ import { getToken } from '@/utils/auth'
 const BASE_URL = import.meta.env.VITE_API_BASE_URL || ''
 
 export const chatApi = {
-  ask: (question: string, sessionId: string): Promise<ChatResponse> => {
-    const data: ChatRequest = { question, sessionId }
+  ask: (question: string, sessionId: string, kbId?: number | null): Promise<ChatResponse> => {
+    const data: ChatRequest = { question, sessionId, kbId: kbId ?? undefined }
     return apiClient.post('/chat/ask', data)
   },
 
   askStream: async (
     question: string,
     sessionId: string,
+    kbId: number | null | undefined,
     callbacks: {
       onStart?: (messageId: string, sessionId: string) => void
       onToken: (token: string) => void
@@ -34,7 +35,7 @@ export const chatApi = {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${getToken()}`
         },
-        body: JSON.stringify({ question, sessionId }),
+        body: JSON.stringify({ question, sessionId, kbId: kbId ?? undefined }),
         signal
       })
     } catch (err: any) {
@@ -99,9 +100,21 @@ export const chatApi = {
             callbacks.onStart?.('', '')
           }
           break
-        case 'token':
-          callbacks.onToken(eventData)
+        case 'token': {
+          // 新后端以 {"t":"..."} 包装推送，避免 SSE 的 data 行吃掉 token 前导空格与换行；
+          // 解析失败时兼容旧后端的裸文本 token
+          try {
+            const parsed = JSON.parse(eventData)
+            if (parsed && typeof parsed.t === 'string') {
+              callbacks.onToken(parsed.t)
+            } else {
+              callbacks.onToken(eventData)
+            }
+          } catch {
+            callbacks.onToken(eventData)
+          }
           break
+        }
         case 'sources':
           try {
             const parsed = JSON.parse(eventData)

@@ -40,9 +40,8 @@
           v-if="item.content"
           class="rag-card-content"
           :class="{ 'is-expanded': expandedIndexes.has(item.index) }"
-        >
-          {{ displayContent(item) }}
-        </div>
+          v-html="renderContent(item)"
+        ></div>
 
         <div class="rag-card-footer">
           <el-button
@@ -76,7 +75,9 @@
 import { ref, watch } from 'vue'
 import { DocumentCopy, FullScreen } from '@element-plus/icons-vue'
 import type { SourceSegment } from '@/types/chat'
+import { renderMarkdown } from '@/utils/markdown'
 
+/** 超过该长度才显示"展开全文"，折叠本身由 CSS 高度裁剪实现 */
 const TRUNCATE_LEN = 120
 
 const props = defineProps<{
@@ -99,13 +100,8 @@ watch(
   }
 )
 
-const displayContent = (item: SourceSegment) => {
-  const content = item.content ?? ''
-  if (expandedIndexes.value.has(item.index) || content.length <= TRUNCATE_LEN) {
-    return content
-  }
-  return `${content.slice(0, TRUNCATE_LEN)}…`
-}
+/** 片段正文按 Markdown 渲染：文档切片本身含标题、代码围栏等语法 */
+const renderContent = (item: SourceSegment) => renderMarkdown(item.content ?? '')
 
 const toggleExpand = (index: number) => {
   const next = new Set(expandedIndexes.value)
@@ -284,16 +280,106 @@ defineExpose({ focusCitation })
   color: #64748b;
   line-height: 1.6;
   word-wrap: break-word;
-  display: -webkit-box;
-  -webkit-line-clamp: 5;
-  -webkit-box-orient: vertical;
+  /* 折叠改为高度裁剪：按字符截断会把 Markdown 语法切断，反而更难读 */
+  max-height: 7.5em;
   overflow: hidden;
-  white-space: pre-wrap;
 
   &.is-expanded {
-    display: block;
-    -webkit-line-clamp: unset;
+    max-height: none;
     overflow: visible;
+  }
+
+  :deep(p) {
+    margin: 0 0 6px;
+
+    &:last-child {
+      margin-bottom: 0;
+    }
+  }
+
+  :deep(h1),
+  :deep(h2),
+  :deep(h3),
+  :deep(h4),
+  :deep(h5),
+  :deep(h6) {
+    margin: 6px 0 4px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #334155;
+  }
+
+  /* 全局 ul/ol 被重置为 list-style: none，此处恢复列表符号 */
+  :deep(ul) {
+    list-style: disc;
+    margin: 4px 0;
+    padding-left: 18px;
+  }
+
+  :deep(ol) {
+    list-style: decimal;
+    margin: 4px 0;
+    padding-left: 18px;
+  }
+
+  :deep(li) {
+    margin: 2px 0;
+  }
+
+  :deep(code) {
+    font-family: 'Fira Code', 'Consolas', monospace;
+    font-size: 11.5px;
+    background: #eef2f7;
+    padding: 1px 4px;
+    border-radius: 3px;
+  }
+
+  :deep(pre) {
+    margin: 6px 0;
+    padding: 8px 10px;
+    background: #1e293b;
+    border-radius: 6px;
+    overflow-x: auto;
+
+    code {
+      background: transparent;
+      color: #e2e8f0;
+      padding: 0;
+      white-space: pre;
+    }
+  }
+
+  :deep(blockquote) {
+    margin: 6px 0;
+    padding: 4px 10px;
+    border-left: 3px solid #cbd5e1;
+    background: #f1f5f9;
+    color: #64748b;
+  }
+
+  :deep(table) {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 6px 0;
+    font-size: 11.5px;
+  }
+
+  :deep(th),
+  :deep(td) {
+    border: 1px solid #e2e8f0;
+    padding: 4px 6px;
+    text-align: left;
+  }
+
+  :deep(th) {
+    background: #f1f5f9;
+    font-weight: 600;
+  }
+
+  :deep(hr) {
+    border: none;
+    border-top: 1px solid #e2e8f0;
+    margin: 8px 0;
   }
 }
 

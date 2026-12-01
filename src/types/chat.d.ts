@@ -67,6 +67,8 @@ export interface SessionInfo {
   sessionId: string
   preview: string
   lastActiveTime: string
+  /** 该会话最近一次问答使用的知识库 ID；null 表示全部可见知识库 */
+  kbId?: number | null
 }
 
 export interface SSEStartEvent {

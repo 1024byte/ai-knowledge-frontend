@@ -18,6 +18,25 @@
         <div class="chat-title-left">
           <h3>AI 智能问答</h3>
           <p>基于已向量化的知识片段回答问题</p>
+          <!-- 问答范围：可选筛选项，默认全部可见知识库 -->
+          <div v-if="kbOptions.length > 0" class="scope-row">
+            <el-icon :size="14"><Collection /></el-icon>
+            <span class="scope-label">检索范围</span>
+            <el-select
+              :model-value="scopeKbId ?? 0"
+              size="small"
+              class="scope-select"
+              @change="handleScopeChange"
+            >
+              <el-option :value="0" label="全部知识库" />
+              <el-option
+                v-for="kb in kbOptions"
+                :key="kb.id"
+                :value="kb.id"
+                :label="kb.name"
+              />
+            </el-select>
+          </div>
         </div>
         <span class="chat-session-no">会话 #{{ sessionNo }}</span>
       </div>
@@ -172,6 +191,7 @@ import {
   Loading,
   Delete,
   ChatDotRound,
+  Collection,
   User,
   Position
 } from '@element-plus/icons-vue'
@@ -193,11 +213,15 @@ const {
   isStreaming,
   sessionId,
   sessions,
+  scopeKbId,
+  kbOptions,
   sendMessage,
   stopStreaming,
   clearMessages,
   restoreSession,
   switchSession,
+  setScopeKbId,
+  loadKbOptions,
   fetchSessions,
   deleteSession,
   deleteAllSessions
@@ -252,6 +276,32 @@ const handleSend = async () => {
 
 const handleStop = () => {
   stopStreaming()
+}
+
+/** 切换检索范围：仅影响后续提问；会话已有消息时提示是否新建会话 */
+const handleScopeChange = async (value: number) => {
+  const nextKbId = value > 0 ? value : null
+  if (nextKbId === scopeKbId.value) return
+
+  // 先应用范围，确认框只决定是否同时新建会话，避免下拉显示回跳
+  setScopeKbId(nextKbId)
+
+  if (messages.value.length > 0 && !isStreaming.value) {
+    try {
+      await ElMessageBox.confirm(
+        '检索范围已切换，仅对后续提问生效。建议新建会话，避免上下文混用。',
+        '切换检索范围',
+        {
+          confirmButtonText: '新建会话',
+          cancelButtonText: '继续当前会话',
+          type: 'info'
+        }
+      )
+      clearMessages()
+    } catch {
+      // 取消：保留当前会话
+    }
+  }
 }
 
 const handleNewSession = async () => {
@@ -322,7 +372,8 @@ watch(messages, () => {
   nextTick(() => scrollToBottom())
 }, { deep: true })
 
-onMounted(() => {
+onMounted(async () => {
+  await loadKbOptions()
   restoreSession()
 })
 </script>
@@ -394,6 +445,27 @@ onMounted(() => {
     margin: 4px 0 0;
     font-size: 12px;
     color: #94a3b8;
+  }
+}
+
+.scope-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  color: #64748b;
+}
+
+.scope-label {
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.scope-select {
+  width: 200px;
+
+  :deep(.el-select__wrapper) {
+    font-size: 12px;
   }
 }
 
