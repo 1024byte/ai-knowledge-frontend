@@ -17,7 +17,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: true
     },
-    redirect: '/knowledge-management',
+    redirect: '/home',
     children: [
       {
         path: 'home',

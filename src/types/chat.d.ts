@@ -41,7 +41,10 @@ export interface ChatRequest {
 
 export interface ChatResponse {
   answer: string
+  /** 旧格式：仅文件名列表 */
   sources: string[]
+  /** 结构化引用片段（含编号、正文快照、预览链接），与流式 sources 事件数据一致 */
+  sourceSegments?: SourceSegment[]
   processingTimeMs: number
 }
 

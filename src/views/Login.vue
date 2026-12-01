@@ -80,7 +80,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, onMounted } from "vue"
-import { useRouter } from "vue-router"
+import { useRouter, useRoute } from "vue-router"
 import { ElMessage, type FormInstance, type FormRules } from "element-plus"
 import { User, Lock } from "@element-plus/icons-vue"
 import { authApi } from "@/api/auth"
@@ -88,6 +88,7 @@ import { setToken, setRefreshToken, setDeviceId, getDeviceId } from "@/utils/aut
 import { useUserStore } from "@/stores/user"
 
 const router = useRouter()
+const route = useRoute()
 const userStore = useUserStore()
 const formRef = ref<FormInstance>()
 const loading = ref(false)
@@ -171,7 +172,10 @@ const handleLogin = async () => {
       }
 
       ElMessage.success("登录成功")
-      router.push("/knowledge-management")
+      // 优先回到被拦截前的目标页（站内路径），否则落到首页看板
+      const redirect = route.query.redirect
+      const target = typeof redirect === "string" && redirect.startsWith("/") ? redirect : "/home"
+      router.push(target)
     } catch {
       ElMessage.error("用户名或密码错误")
     } finally {

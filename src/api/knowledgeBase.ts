@@ -3,7 +3,9 @@ import type {
   KnowledgeBaseItem,
   KnowledgeBaseCreateRequest,
   KnowledgeBaseUpdateRequest,
-  KnowledgeBaseListParams
+  KnowledgeBaseListParams,
+  ChunkPreviewRequest,
+  ChunkPreviewResult
 } from '@/types/knowledge-base'
 
 const BASE = '/knowledge-bases'
@@ -31,5 +33,10 @@ export const knowledgeBaseApi = {
 
   updateStatus: (id: number, status: number) => {
     return apiClient.patch<null>(`${BASE}/${id}/status`, { status })
+  },
+
+  /** 切片预览：用示例文本试切，返回实际生效参数与切块结果 */
+  previewChunks: (data: ChunkPreviewRequest) => {
+    return apiClient.post<ChunkPreviewResult>(`${BASE}/chunk-preview`, data)
   }
 }

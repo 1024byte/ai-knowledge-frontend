@@ -159,8 +159,13 @@ export function useChat() {
     try {
       const response = await chatApi.ask(question, sessionId.value)
       msg.content = response.answer
-      msg.sourceSegments = toSegments(response.sources)
-      msg.sources = response.sources ?? []
+      // 优先使用旧接口返回的结构化引用片段（含正文快照与预览链接）；
+      // 仅在后端未返回该字段时，降级为仅文件名的包装结构
+      const segments = response.sourceSegments?.length
+        ? response.sourceSegments
+        : toSegments(response.sources)
+      msg.sourceSegments = segments
+      msg.sources = response.sources ?? toSources(segments)
       msg.processingTimeMs = response.processingTimeMs
       msg.streaming = false
     } catch (error: any) {

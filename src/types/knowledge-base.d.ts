@@ -36,3 +36,35 @@ export interface KnowledgeBaseListParams {
   name?: string
   status?: number
 }
+
+/** 切片预览请求 */
+export interface ChunkPreviewRequest {
+  text: string
+  chunkLength?: number | null
+  overlapLength?: number | null
+  splitStrategy?: string
+  limit?: number
+}
+
+export interface ChunkPreviewItem {
+  index: number
+  tokens: number
+  text: string
+  /** 该切片是否由硬切产生（原文过长且缺少可切分边界） */
+  hardSplit: boolean
+}
+
+/** 切片预览结果：含本次实际生效的尺寸方案 */
+export interface ChunkPreviewResult {
+  maxTokens: number
+  overlapTokens: number
+  /** 自动推导的最小块，非用户配置 */
+  minTokens: number
+  /** 实际正文切分目标 = maxTokens - overlapTokens */
+  effectiveMaxTokens: number
+  totalChunks: number
+  /** 其中由单句超长硬切产生的切片数 */
+  hardSplitChunks: number
+  truncated: boolean
+  chunks: ChunkPreviewItem[]
+}
