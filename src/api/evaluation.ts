@@ -72,6 +72,19 @@ export const evalApi = {
   deleteCase: (datasetId: number, caseId: number): Promise<null> =>
     apiClient.delete(`${BASE}/datasets/${datasetId}/cases/${caseId}`),
 
+  generateCases: (datasetId: number, data: {
+    documentIds?: number[]
+    chunksPerDoc?: number
+    questionsPerChunk?: number
+  }): Promise<{
+    generated: number
+    skippedDocs: number
+    skippedChunks: number
+    processedDocs: number
+    totalDocs: number
+  }> =>
+    apiClient.post(`${BASE}/datasets/${datasetId}/cases/generate`, data),
+
   importCases: (datasetId: number, file: File): Promise<{ imported: number; failed: number; message?: string }> => {
     const formData = new FormData()
     formData.append('file', file)

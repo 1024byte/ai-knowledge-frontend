@@ -213,6 +213,61 @@
       </template>
     </el-dialog>
 
+    <!-- ========== 从文档生成 Case Dialog ========== -->
+    <el-dialog
+      v-model="generateDialogVisible"
+      title="从文档片段自动生成评测 Case"
+      width="560px"
+    >
+      <el-form :model="generateForm" label-width="130px">
+        <el-form-item label="选择文档">
+          <el-select
+            v-model="generateForm.documentIds"
+            multiple
+            clearable
+            collapse-tags
+            collapse-tags-tooltip
+            placeholder="不选则使用该知识库全部已切片文档"
+            class="full-width"
+          >
+            <el-option
+              v-for="doc in kbDocuments"
+              :key="doc.id"
+              :label="doc.title || doc.fileName"
+              :value="doc.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="每文档取样">
+          <el-input-number
+            v-model="generateForm.chunksPerDoc"
+            :min="1"
+            :max="20"
+          />
+          <span class="form-tip">均匀取样，避免只取头尾</span>
+        </el-form-item>
+        <el-form-item label="每片段问题数">
+          <el-input-number
+            v-model="generateForm.questionsPerChunk"
+            :min="1"
+            :max="3"
+          />
+          <span class="form-tip">1~3，越多生成越慢</span>
+        </el-form-item>
+        <el-alert
+          type="info"
+          :closable="false"
+          title="说明"
+          show-icon
+          description="调用本地 LLM 基于文档片段反向问出自然语言问题；问题以“片段所在文档”作为相关文档写入评测集，标签 auto-generated 便于后续人工审核"
+        />
+      </el-form>
+      <template #footer>
+        <el-button @click="generateDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="generating" @click="confirmGenerate">开始生成</el-button>
+      </template>
+    </el-dialog>
+
     <!-- ========== 评测集详情 Drawer ========== -->
     <el-drawer v-model="detailVisible" :title="detail?.name ?? '评测集详情'" size="72%">
       <div v-if="detail" class="dataset-detail">
@@ -228,6 +283,10 @@
           <el-button type="primary" size="small" @click="openCaseDialog()">
             <el-icon><Plus /></el-icon>
             <span>新增 Case</span>
+          </el-button>
+          <el-button size="small" @click="openGenerateDialog()">
+            <el-icon><VideoPlay /></el-icon>
+            <span>从文档生成</span>
           </el-button>
           <el-button size="small" @click="exportDataset">导出 JSON</el-button>
           <el-upload
@@ -596,6 +655,65 @@ const handleImport = async (options: UploadRequestOptions) => {
     await reloadDetail()
   } finally {
     importing.value = false
+  }
+}
+
+// ---------- 从文档生成 Case ----------
+const generateDialogVisible = ref(false)
+const generating = ref(false)
+const kbDocuments = ref<{ id: number; title?: string; fileName?: string }[]>([])
+const generateForm = reactive({
+  documentIds: [] as number[],
+  chunksPerDoc: 5,
+  questionsPerChunk: 2
+})
+
+const openGenerateDialog = async () => {
+  if (!detail.value) return
+  generateForm.documentIds = []
+  generateForm.chunksPerDoc = 5
+  generateForm.questionsPerChunk = 2
+  generateDialogVisible.value = true
+
+  // 加载该 KB 下的文档列表供选择
+  try {
+    const res = await knowledgeManagementApi.getList({
+      kbId: detail.value.kbId,
+      pageNum: 1,
+      pageSize: 200
+    })
+    // 后端分页返回有 .records；全量返回本身就是数组，两种都兼容
+    kbDocuments.value = Array.isArray(res) ? res : (res.records ?? [])
+  } catch {
+    kbDocuments.value = []
+  }
+}
+
+const confirmGenerate = async () => {
+  if (!detail.value) return
+  generating.value = true
+  try {
+    const res = await evalApi.generateCases(detail.value.id, {
+      documentIds: generateForm.documentIds.length ? generateForm.documentIds : undefined,
+      chunksPerDoc: generateForm.chunksPerDoc,
+      questionsPerChunk: generateForm.questionsPerChunk
+    })
+    if (res.generated === 0) {
+      ElMessage.warning(
+        `未能生成任何问题（跳过文档 ${res.skippedDocs}，跳过片段 ${res.skippedChunks}），` +
+        `请确认所选文档已完成切片`
+      )
+    } else {
+      ElMessage.success(
+        `生成完成：新增 ${res.generated} 条，处理文档 ${res.processedDocs}/${res.totalDocs}`
+      )
+    }
+    generateDialogVisible.value = false
+    await reloadDetail()
+  } catch (e: any) {
+    ElMessage.error(e?.message ?? '生成失败')
+  } finally {
+    generating.value = false
   }
 }
 
