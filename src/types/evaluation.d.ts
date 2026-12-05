@@ -99,6 +99,14 @@ export interface EvalMetricsSummary {
   p50Ms: number
   p95Ms: number
   rewriteAppliedRate: number
+  /** 实际发生有效改写的成功 Case 占比；旧版本运行为 null */
+  rewriteEffectiveRate: number | null
+  /** LLM 改写回退到原查询的成功 Case 占比；旧版本运行为 null */
+  rewriteFallbackRate: number | null
+  /** 改写路径分布；旧版本运行为 null */
+  rewritePathDistribution: Record<string, number> | null
+  /** 改写策略分布；旧版本运行为 null */
+  rewriteStrategyDistribution: Record<string, number> | null
   successCount: number
   failedCount: number
 }

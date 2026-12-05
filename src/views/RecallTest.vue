@@ -375,7 +375,7 @@
           </el-tag>
         </div>
         <div v-if="rewriteSubQueries.length" class="rewrite-meta">
-          <span>子查询（仅展示，未展开检索）</span>
+          <span>子查询</span>
           <el-tag
             v-for="sq in rewriteSubQueries"
             :key="sq"
@@ -632,6 +632,7 @@ const rewritePathLabel = computed(() => {
   const map: Record<RewritePath, string> = {
     LLM_REWRITE: 'LLM 改写',
     L1_RULE: 'L1 规则改写',
+    LLM_FALLBACK: 'LLM 回退',
     NONE: '未改写'
   }
   return map[rewritePath.value] || rewritePath.value
@@ -642,7 +643,7 @@ const rewriteConfidenceText = computed(
 )
 
 const rewriteActive = computed(
-  () => rewriteApplied.value && rewritePath.value !== 'NONE'
+  () => rewriteApplied.value && rewritePath.value !== 'NONE' && rewritePath.value !== 'LLM_FALLBACK'
 )
 
 /** 高亮停用词：问句虚词与语气词，避免整句作为关键词导致无法命中 */
@@ -771,7 +772,8 @@ const scoreMetaMap: Record<RecallScoreType, { label: string }> = {
   cosine: { label: '相似度' },
   bm25_normalized: { label: 'BM25 归一化' },
   rrf: { label: 'RRF 得分' },
-  rerank_logits: { label: '精排 logits' }
+  rerank_logits: { label: '精排 logits' },
+  multi_query: { label: '多查询得分' }
 }
 
 const activeScoreType = computed<RecallScoreType>(() => {
@@ -789,7 +791,7 @@ const showScoreBar = computed(
 )
 
 const formatScore = (item: RecallResultItem) => {
-  if (activeScoreType.value === 'rrf') return item.score.toFixed(4)
+  if (activeScoreType.value === 'rrf' || activeScoreType.value === 'multi_query') return item.score.toFixed(4)
   if (activeScoreType.value === 'rerank_logits') return (item.rerankScore ?? 0).toFixed(4)
   return `${(item.score * 100).toFixed(1)}%`
 }

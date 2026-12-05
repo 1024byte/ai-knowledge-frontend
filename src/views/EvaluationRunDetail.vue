@@ -156,6 +156,65 @@
       </el-row>
     </template>
 
+    <!-- 改写分析：新增字段为空时保留区域并显示未记录，兼容历史运行 -->
+    <section v-if="run.metricsSummary" class="section-card rewrite-analysis">
+      <div class="rewrite-analysis-heading">
+        <h3 class="section-title">改写分析</h3>
+        <span class="section-note">仅统计成功 Case，用于观察改写是否生效及为何回退</span>
+      </div>
+      <div class="rewrite-analysis-grid">
+        <div class="rewrite-rate-card">
+          <div class="metric-label">
+            有效改写率
+            <el-tooltip content="主查询发生变化，或改写产生了实际参与召回的子查询" placement="top">
+              <el-icon class="metric-help"><InfoFilled /></el-icon>
+            </el-tooltip>
+          </div>
+          <div class="rewrite-rate-value">{{ formatPercent(run.metricsSummary.rewriteEffectiveRate) }}</div>
+          <div class="metric-sub">有效改写 Case / 成功 Case</div>
+        </div>
+        <div
+          class="rewrite-rate-card"
+          :class="{ 'has-fallback': (run.metricsSummary.rewriteFallbackRate ?? 0) > 0 }"
+        >
+          <div class="metric-label">
+            LLM 回退率
+            <el-tooltip content="因模型异常、空响应、回答式输出或保真度不足而回退原查询" placement="top">
+              <el-icon class="metric-help"><InfoFilled /></el-icon>
+            </el-tooltip>
+          </div>
+          <div class="rewrite-rate-value">{{ formatPercent(run.metricsSummary.rewriteFallbackRate) }}</div>
+          <div class="metric-sub">LLM_FALLBACK Case / 成功 Case</div>
+        </div>
+        <div class="distribution-panel">
+          <div class="distribution-title">改写路径分布</div>
+          <template v-if="pathDistributionRows.length">
+            <div v-for="item in pathDistributionRows" :key="item.key" class="distribution-row">
+              <span class="distribution-label">{{ rewritePathLabel(item.key) }}</span>
+              <div class="distribution-track">
+                <div class="distribution-fill" :style="{ width: percentWidth(item.value) }" />
+              </div>
+              <span class="distribution-value">{{ formatPercent(item.value) }}</span>
+            </div>
+          </template>
+          <span v-else class="muted-text">历史运行未记录</span>
+        </div>
+        <div class="distribution-panel">
+          <div class="distribution-title">路由策略分布</div>
+          <template v-if="strategyDistributionRows.length">
+            <div v-for="item in strategyDistributionRows" :key="item.key" class="distribution-row">
+              <span class="distribution-label">{{ rewriteStrategyLabel(item.key) }}</span>
+              <div class="distribution-track distribution-track--strategy">
+                <div class="distribution-fill" :style="{ width: percentWidth(item.value) }" />
+              </div>
+              <span class="distribution-value">{{ formatPercent(item.value) }}</span>
+            </div>
+          </template>
+          <span v-else class="muted-text">历史运行未记录</span>
+        </div>
+      </div>
+    </section>
+
     <!-- 失败/未完成占位 -->
     <div v-else-if="run.state !== 'RUNNING' && run.state !== 'PENDING'" class="placeholder-card">
       <el-icon :size="32" color="#f56c6c"><WarningFilled /></el-icon>
@@ -213,6 +272,58 @@
                 <span>加载召回详情…</span>
               </div>
               <div v-else-if="expandInfo(row)" class="expand-inner">
+                <div v-if="expandInfo(row)?.rewriteApplied" class="case-rewrite-info">
+                  <div class="case-rewrite-head">
+                    <h4>改写诊断</h4>
+                    <el-tag size="small" type="info" effect="plain">
+                      {{ rewriteStrategyLabel(expandInfo(row)?.rewriteStrategy) }}
+                    </el-tag>
+                    <el-tag
+                      size="small"
+                      :type="expandInfo(row)?.rewritePath === 'LLM_FALLBACK' ? 'warning' : 'success'"
+                      effect="plain"
+                    >
+                      {{ rewritePathLabel(expandInfo(row)?.rewritePath) }}
+                    </el-tag>
+                    <span v-if="expandInfo(row)?.rewriteEffective === true" class="rewrite-effective">
+                      有效改写
+                    </span>
+                    <span v-else-if="expandInfo(row)?.rewriteEffective === false" class="muted-text">
+                      未改变检索 Query
+                    </span>
+                  </div>
+                  <div class="rewrite-query-grid">
+                    <div>
+                      <span class="rewrite-query-label">原始 Query</span>
+                      <p>{{ expandInfo(row)?.originalQuery || row.query }}</p>
+                    </div>
+                    <div>
+                      <span class="rewrite-query-label">检索主 Query</span>
+                      <p>{{ expandInfo(row)?.rewrittenQuery || '-' }}</p>
+                    </div>
+                  </div>
+                  <div v-if="expandInfo(row)?.fallbackReason" class="rewrite-fallback-reason">
+                    回退原因：{{ fallbackReasonLabel(expandInfo(row)?.fallbackReason) }}
+                  </div>
+                  <div v-if="expandInfo(row)?.subQueries.length" class="rewrite-query-list">
+                    <span class="rewrite-query-label">子查询</span>
+                    <el-tag
+                      v-for="query in expandInfo(row)?.subQueries"
+                      :key="query"
+                      size="small"
+                      type="info"
+                      effect="plain"
+                    >
+                      {{ query }}
+                    </el-tag>
+                  </div>
+                  <div v-if="expandInfo(row)?.retrievalQueries.length" class="rewrite-query-list">
+                    <span class="rewrite-query-label">实际检索 Query</span>
+                    <span class="retrieval-query-text">
+                      {{ expandInfo(row)?.retrievalQueries.join(' / ') }}
+                    </span>
+                  </div>
+                </div>
                 <div class="expand-head">
                   <h4>召回结果</h4>
                   <span class="muted-text">
@@ -306,7 +417,7 @@
             <el-tag
               v-if="row.rewritePath && row.rewritePath !== 'NONE'"
               size="small"
-              type="success"
+              :type="row.rewritePath === 'LLM_FALLBACK' ? 'warning' : 'success'"
             >
               {{ rewriteShortLabel(row.rewritePath) }}
             </el-tag>
@@ -445,6 +556,15 @@ function expandInfo(row: EvalRunCaseVO) {
     strategy: snapshot.strategy,
     totalMs: snapshot.totalMs,
     rerankApplied: snapshot.rerankApplied,
+    rewriteApplied: snapshot.rewriteApplied,
+    originalQuery: snapshot.originalQuery ?? snapshot.query,
+    rewrittenQuery: snapshot.rewrittenQuery,
+    rewritePath: snapshot.rewritePath,
+    rewriteStrategy: snapshot.rewriteStrategy ?? null,
+    rewriteEffective: snapshot.rewriteEffective ?? null,
+    fallbackReason: snapshot.fallbackReason ?? null,
+    subQueries: snapshot.rewriteSubQueries ?? [],
+    retrievalQueries: snapshot.retrievalQueries ?? [],
     items: snapshot.results?.final ?? []
   }
 }
@@ -485,6 +605,16 @@ const kRows = computed(() => {
     ndcg: k === 10 ? (m.ndcg['10'] ?? 0).toFixed(2) : '-'
   }))
 })
+const toDistributionRows = (distribution: Record<string, number> | null | undefined) =>
+  Object.entries(distribution ?? {})
+    .map(([key, value]) => ({ key, value }))
+    .sort((a, b) => b.value - a.value)
+const pathDistributionRows = computed(() =>
+  toDistributionRows(run.value.metricsSummary?.rewritePathDistribution)
+)
+const strategyDistributionRows = computed(() =>
+  toDistributionRows(run.value.metricsSummary?.rewriteStrategyDistribution)
+)
 const filteredCases = computed(() => {
   return cases.value.filter((c) => {
     if (filterOnlyMissed.value && c.hit) return false
@@ -524,9 +654,40 @@ const formatScore = (v: number | null | undefined) =>
 const rewriteShortLabel = (p: string | null) => {
   if (p === 'LLM_REWRITE') return 'LLM'
   if (p === 'L1_RULE') return 'L1'
+  if (p === 'LLM_FALLBACK') return 'LLM 回退'
   if (!p || p === 'NONE') return '未改写'
   return p
 }
+const rewritePathLabel = (path: string | null | undefined) => {
+  const labels: Record<string, string> = {
+    NONE: '未改写',
+    L1_RULE: 'L1 规则改写',
+    LLM_REWRITE: 'LLM 改写',
+    LLM_FALLBACK: 'LLM 回退'
+  }
+  return path ? (labels[path] ?? path) : '未记录'
+}
+const rewriteStrategyLabel = (strategy: string | null | undefined) => {
+  const labels: Record<string, string> = {
+    DIRECT: '直接检索',
+    RESOLVE_ONLY: '仅指代消解',
+    SIMPLE_REWRITE: '完整改写'
+  }
+  return strategy ? (labels[strategy] ?? strategy) : '未记录'
+}
+const fallbackReasonLabel = (reason: string | null | undefined) => {
+  const labels: Record<string, string> = {
+    LLM_TIMEOUT: '改写模型超时',
+    LLM_ERROR: '改写模型调用失败',
+    LLM_UNAVAILABLE: '改写模型不可用',
+    EMPTY_RESPONSE: '模型返回空响应',
+    ANSWER_STYLE_OUTPUT: '模型直接回答而非改写',
+    LOW_FIDELITY: '改写保真度不足',
+    SUBQUERY_LOW_DIVERSITY: '子查询语义重复'
+  }
+  return reason ? (labels[reason] ?? reason) : '-'
+}
+const percentWidth = (value: number) => `${Math.min(100, Math.max(0, value * 100))}%`
 const pretty = (o: unknown) => JSON.stringify(o, null, 2)
 
 // ---------- lifecycle ----------
@@ -677,6 +838,83 @@ onBeforeUnmount(() => {
   }
 }
 
+.rewrite-analysis-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+
+  .section-title { margin: 0; }
+  .section-note { margin: 0; color: #94a3b8; font-size: 12px; }
+}
+.rewrite-analysis-grid {
+  display: grid;
+  grid-template-columns: minmax(160px, 0.75fr) minmax(160px, 0.75fr) minmax(250px, 1.25fr) minmax(250px, 1.25fr);
+  gap: 12px;
+}
+.rewrite-rate-card,
+.distribution-panel {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  background: #f8fafc;
+}
+.rewrite-rate-card {
+  &.has-fallback {
+    border-color: #fcd34d;
+    background: #fffbeb;
+    .rewrite-rate-value { color: #b45309; }
+  }
+  .metric-label { display: flex; align-items: center; gap: 4px; }
+  .metric-help { color: #94a3b8; cursor: help; }
+}
+.rewrite-rate-value {
+  margin: 8px 0 4px;
+  color: #4f46e5;
+  font: 700 26px/1.2 ui-monospace, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.distribution-title {
+  margin-bottom: 10px;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+}
+.distribution-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 25px;
+  font-size: 12px;
+}
+.distribution-label {
+  flex: 0 0 78px;
+  color: #64748b;
+  white-space: nowrap;
+}
+.distribution-track {
+  flex: 1;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #e2e8f0;
+}
+.distribution-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: #6366f1;
+}
+.distribution-track--strategy .distribution-fill { background: #0ea5e9; }
+.distribution-value {
+  flex: 0 0 38px;
+  color: #334155;
+  text-align: right;
+  font-family: ui-monospace, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
 .section-card {
   background: #fff;
   border-radius: 8px;
@@ -766,6 +1004,69 @@ onBeforeUnmount(() => {
     font-size: 13px;
     color: #475569;
   }
+}
+
+.case-rewrite-info {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #fff;
+}
+.case-rewrite-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 10px;
+
+  h4 { margin: 0 4px 0 0; }
+}
+.rewrite-effective { color: #16a34a; font-size: 12px; }
+.rewrite-query-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+
+  p {
+    margin: 4px 0 0;
+    color: #334155;
+    font-size: 13px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
+}
+.rewrite-query-label {
+  color: #94a3b8;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.rewrite-fallback-reason {
+  margin-top: 9px;
+  color: #b45309;
+  font-size: 12px;
+}
+.rewrite-query-list {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+}
+.retrieval-query-text {
+  color: #475569;
+  font-size: 12px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1200px) {
+  .rewrite-analysis-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .rewrite-analysis-heading { align-items: flex-start; flex-direction: column; gap: 4px; }
+  .rewrite-analysis-grid,
+  .rewrite-query-grid { grid-template-columns: 1fr; }
 }
 
 .recall-item {

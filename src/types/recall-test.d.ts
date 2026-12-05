@@ -20,7 +20,7 @@ export type RerankStage = 'fuse_rerank' | 'rerank_fuse'
  * - rrf：RRF 排序分（数值很小，约 0~0.03）
  * - rerank_logits：Cross-Encoder 精排分（可能为负）
  */
-export type RecallScoreType = 'cosine' | 'bm25_normalized' | 'rrf' | 'rerank_logits'
+export type RecallScoreType = 'cosine' | 'bm25_normalized' | 'rrf' | 'rerank_logits' | 'multi_query'
 
 /**
  * 查询改写路径
@@ -28,7 +28,7 @@ export type RecallScoreType = 'cosine' | 'bm25_normalized' | 'rrf' | 'rerank_log
  * - L1_RULE：固定规则映射（LLM 关闭或失败时降级）
  * - NONE：未改写
  */
-export type RewritePath = 'LLM_REWRITE' | 'L1_RULE' | 'NONE'
+export type RewritePath = 'LLM_REWRITE' | 'L1_RULE' | 'LLM_FALLBACK' | 'NONE'
 
 /** 召回测试请求体 */
 export interface RecallTestRequest {
@@ -102,8 +102,18 @@ export interface RecallTestResult {
   rewriteApplied: boolean
   /** 改写耗时（毫秒），未执行为 null */
   rewriteMs: number | null
-  /** 改写路径：LLM_REWRITE / L1_RULE / NONE */
+  /** 改写路径：LLM_REWRITE / L1_RULE / LLM_FALLBACK / NONE */
   rewritePath: RewritePath
+  /** 进入改写链路前的原始查询 */
+  originalQuery?: string | null
+  /** 命中的改写策略 */
+  rewriteStrategy?: 'DIRECT' | 'RESOLVE_ONLY' | 'SIMPLE_REWRITE' | null
+  /** 是否发生实质性改写并影响检索 query */
+  rewriteEffective?: boolean | null
+  /** LLM 回退原因，未回退为 null */
+  fallbackReason?: string | null
+  /** 实际参与召回的查询列表，主查询在前 */
+  retrievalQueries?: string[]
   /** 改写保真度（0~1） */
   rewriteConfidence: number
   /** 改写产生的子查询（仅展示，本次未展开检索） */
